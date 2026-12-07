@@ -1009,3 +1009,755 @@ class MainActivity : Activity() {
             typeface = tf
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER
+            setTextColor(if (forceWhiteText) Color.WHITE else Color.WHITE)
+            setShadowLayer(5f, 0f, 1.5f, Color.parseColor("#CC000000"))
+            setPadding(0, dp(4), 0, 0)
+        }
+        box.addView(label)
+        return box
+    }
+
+    private fun createFolderIconView(title: String, apps: List<AppEntry>): View {
+        val isCompact = gridCols >= 5 || gridRows >= 5
+        val folderSize = if (isCompact) dp(44) else dp(52)
+        val miniSize = if (isCompact) dp(15) else dp(18)
+        val fontSize = if (isCompact) 10.5f else 11.5f
+        val tf = Typeface.create(currentFont.family, currentFont.style)
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(2), dp(4), dp(2), dp(4))
+            attachTouchScaleFeedback(this)
+            setOnClickListener { openFolderOverlay(title, apps) }
+        }
+
+        val folderSquare = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = createRoundBg(
+                Color.parseColor(currentTheme.glassBg),
+                dp(16).toFloat(),
+                Color.parseColor(currentTheme.borderColor)
+            )
+        }
+
+        for (r in 0 until 2) {
+            val miniRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+            for (c in 0 until 2) {
+                val idx = r * 2 + c
+                val miniIcon = ImageView(this).apply {
+                    if (idx < apps.size) setImageDrawable(apps[idx].icon)
+                }
+                miniRow.addView(miniIcon, LinearLayout.LayoutParams(miniSize, miniSize).apply {
+                    setMargins(dp(1), dp(1), dp(1), dp(1))
+                })
+            }
+            folderSquare.addView(miniRow)
+        }
+        box.addView(folderSquare, LinearLayout.LayoutParams(folderSize, folderSize))
+
+        val label = TextView(this).apply {
+            text = title
+            textSize = fontSize
+            typeface = tf
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setShadowLayer(5f, 0f, 1.5f, Color.parseColor("#CC000000"))
+            setPadding(0, dp(4), 0, 0)
+        }
+        box.addView(label)
+        return box
+    }
+
+    private fun renderDock() {
+        dockContainer.removeAllViews()
+        val favorites = allApps.sortedByDescending { it.launchCount }.take(4)
+        val accent = Color.parseColor(currentTheme.accentColor)
+
+        if (isTwoLayerMode) {
+            favorites.take(2).forEach { app ->
+                dockContainer.addView(createDockItem(app), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            val drawerBtn = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                attachTouchScaleFeedback(this)
+                setOnClickListener { openAppDrawer() }
+            }
+            val circle = TextView(this).apply {
+                text = "⋮⋮⋮"
+                textSize = 20f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                background = createRoundBg(accent, dp(25).toFloat(), Color.parseColor("#88FFFFFF"))
+            }
+            drawerBtn.addView(circle, LinearLayout.LayoutParams(dp(48), dp(48)))
+            dockContainer.addView(drawerBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+            favorites.drop(2).take(2).forEach { app ->
+                dockContainer.addView(createDockItem(app), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }
+        } else {
+            favorites.forEach { app ->
+                dockContainer.addView(createDockItem(app), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }
+        }
+    }
+
+    private fun createDockItem(app: AppEntry): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            attachTouchScaleFeedback(this)
+            setOnClickListener { launchAppWithLockCheck(app) }
+        }
+        val iv = ImageView(this).apply { setImageDrawable(app.icon) }
+        box.addView(iv, LinearLayout.LayoutParams(dp(48), dp(48)))
+        return box
+    }
+
+    // --- DIALOG PILIHAN KUSTOMISASI ---
+    private fun dialogThemeRes(): Int = android.R.style.Theme_DeviceDefault_Dialog_Alert
+
+    private fun showIconPackPicker() {
+        val packs = iconPackEngine.findInstalledIconPacks()
+        val labels = mutableListOf("Bawaan Sistem (Default)")
+        val packages = mutableListOf("")
+        for ((pkg, title) in packs) {
+            labels.add(title)
+            packages.add(pkg)
+        }
+        val currentIdx = packages.indexOf(selectedIconPack).coerceAtLeast(0)
+        AlertDialog.Builder(this, dialogThemeRes())
+            .setTitle(if (packs.isEmpty()) "Paket Ikon (Belum ada Icon Pack terinstal)" else "Pilih Paket Ikon")
+            .setSingleChoiceItems(labels.toTypedArray(), currentIdx) { dialog, idx ->
+                selectedIconPack = packages[idx]
+                iconPackEngine.loadIconPack(selectedIconPack)
+                refreshLauncherData()
+                dialog.dismiss()
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun showColorThemePicker() {
+        val themes = LauncherTheme.values()
+        val names = themes.map { it.title }.toTypedArray()
+        AlertDialog.Builder(this, dialogThemeRes())
+            .setTitle("Pilih Tema Warna")
+            .setSingleChoiceItems(names, currentTheme.ordinal) { dialog, idx ->
+                currentTheme = themes[idx]
+                applyThemeStyles()
+                refreshLauncherData()
+                dialog.dismiss()
+            }
+            .show()
+    }
+
+    private fun showFontPicker() {
+        val fonts = LauncherFont.values()
+        val names = fonts.map { it.title }.toTypedArray()
+        AlertDialog.Builder(this, dialogThemeRes())
+            .setTitle("Pilih Gaya Font")
+            .setSingleChoiceItems(names, currentFont.ordinal) { dialog, idx ->
+                currentFont = fonts[idx]
+                applyThemeStyles()
+                refreshLauncherData()
+                dialog.dismiss()
+            }
+            .show()
+    }
+
+    private fun showGridSizePicker() {
+        val labels = arrayOf("4 × 4 (16 ikon)", "4 × 5 (20 ikon)", "5 × 5 (25 ikon)")
+        val currentIdx = when {
+            gridCols == 4 && gridRows == 4 -> 0
+            gridCols == 4 && gridRows == 5 -> 1
+            else -> 2
+        }
+        AlertDialog.Builder(this, dialogThemeRes())
+            .setTitle("Pilih Ukuran Grid")
+            .setSingleChoiceItems(labels, currentIdx) { dialog, idx ->
+                when (idx) {
+                    0 -> { gridCols = 4; gridRows = 4 }
+                    1 -> { gridCols = 4; gridRows = 5 }
+                    2 -> { gridCols = 5; gridRows = 5 }
+                }
+                refreshLauncherData()
+                pagerView.playPreviewBounce()
+                dialog.dismiss()
+            }
+            .show()
+    }
+
+    private fun showScrollEffectPicker() {
+        val effects = ScrollEffect.values()
+        val names = effects.map { it.title }.toTypedArray()
+        AlertDialog.Builder(this, dialogThemeRes())
+            .setTitle("Pilih Efek Gulir Halaman")
+            .setSingleChoiceItems(names, currentEffect.ordinal) { dialog, idx ->
+                currentEffect = effects[idx]
+                pagerView.effect = currentEffect
+                pagerView.playPreviewBounce()
+                dialog.dismiss()
+            }
+            .show()
+    }
+
+    private fun showSecurityCenterDialog() {
+        val opts = arrayOf("👁‍🗨  Kelola Aplikasi Tersembunyi (Hide App)", "🔐  Atur / Ubah PIN AppLock")
+        AlertDialog.Builder(this, dialogThemeRes())
+            .setTitle("Keamanan Aplikasi")
+            .setItems(opts) { _, idx ->
+                if (idx == 0) verifyPinThen { showHiddenAppsManager() }
+                else showSetPinDialog(null)
+            }
+            .show()
+    }
+
+    private fun pickWallpaperImage() {
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
+        startActivityForResult(Intent.createChooser(intent, "Pilih Gambar Wallpaper"), REQ_PICK_WALLPAPER)
+    }
+
+    private fun pickAndroidWidget() {
+        val widgetId = appWidgetHost.allocateAppWidgetId()
+        val pickIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_PICK).apply {
+            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+        }
+        startActivityForResult(pickIntent, REQ_PICK_WIDGET)
+    }
+
+    // --- MENU TEKAN LAMA IKON: APPLOCK & HIDE APP ---
+    private fun showAppOptionsDialog(app: AppEntry) {
+        val locked = isAppLocked(app.packageName)
+        val actions = arrayOf(
+            if (locked) "🔓  Buka Kunci (AppLock)" else "🔒  Kunci Aplikasi (AppLock)",
+            "🙈  Sembunyikan (Hide App)",
+            "ℹ  Info Aplikasi"
+        )
+        AlertDialog.Builder(this, dialogThemeRes())
+            .setTitle(app.label)
+            .setItems(actions) { _, which ->
+                when (which) {
+                    0 -> verifyPinThen {
+                        toggleAppLock(app.packageName)
+                        refreshLauncherData()
+                        Toast.makeText(this, if (!locked) "${app.label} dikunci" else "Kunci dilepas", Toast.LENGTH_SHORT).show()
+                    }
+                    1 -> verifyPinThen {
+                        toggleHideApp(app.packageName)
+                        refreshLauncherData()
+                        Toast.makeText(this, "${app.label} disembunyikan", Toast.LENGTH_SHORT).show()
+                    }
+                    2 -> {
+                        val infoIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.parse("package:${app.packageName}")
+                        }
+                        startActivity(infoIntent)
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun showHiddenAppsManager() {
+        val hiddenPkgs = getHiddenSet().toList()
+        if (hiddenPkgs.isEmpty()) {
+            Toast.makeText(this, "Belum ada aplikasi tersembunyi", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val pm = packageManager
+        val names = hiddenPkgs.map { pkg ->
+            try { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() } catch (_: Exception) { pkg }
+        }.toTypedArray()
+
+        AlertDialog.Builder(this, dialogThemeRes())
+            .setTitle("Aplikasi Tersembunyi (Ketuk untuk Tampilkan)")
+            .setItems(names) { _, idx ->
+                toggleHideApp(hiddenPkgs[idx])
+                refreshLauncherData()
+                Toast.makeText(this, "${names[idx]} ditampilkan kembali", Toast.LENGTH_SHORT).show()
+            }
+            .setPositiveButton("Selesai", null)
+            .show()
+    }
+
+    // --- KEAMANAN PIN ---
+    private fun getSavedPin(): String? = prefs.getString("applock_pin", null)
+    private fun getLockedSet(): Set<String> = prefs.getStringSet("locked_apps", emptySet()) ?: emptySet()
+    private fun getHiddenSet(): Set<String> = prefs.getStringSet("hidden_apps", emptySet()) ?: emptySet()
+    private fun isAppLocked(pkg: String): Boolean = getLockedSet().contains(pkg)
+
+    private fun toggleAppLock(pkg: String) {
+        val set = getLockedSet().toMutableSet()
+        if (!set.add(pkg)) set.remove(pkg)
+        prefs.edit().putStringSet("locked_apps", set).apply()
+    }
+
+    private fun toggleHideApp(pkg: String) {
+        val set = getHiddenSet().toMutableSet()
+        if (!set.add(pkg)) set.remove(pkg)
+        prefs.edit().putStringSet("hidden_apps", set).apply()
+    }
+
+    private fun verifyPinThen(onSuccess: () -> Unit) {
+        val savedPin = getSavedPin()
+        if (savedPin == null) {
+            showSetPinDialog(onSuccess)
+            return
+        }
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            hint = "Masukkan PIN 4 digit"
+        }
+        AlertDialog.Builder(this, dialogThemeRes())
+            .setTitle("🔐 Verifikasi PIN")
+            .setView(input)
+            .setPositiveButton("Buka") { _, _ ->
+                if (input.text.toString() == savedPin) onSuccess()
+                else Toast.makeText(this, "PIN salah!", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun showSetPinDialog(onComplete: (() -> Unit)?) {
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            hint = "Buat PIN baru (minimal 4 angka)"
+        }
+        AlertDialog.Builder(this, dialogThemeRes())
+            .setTitle("Atur PIN AppLock & Hide App")
+            .setView(input)
+            .setPositiveButton("Simpan") { _, _ ->
+                val pin = input.text.toString().trim()
+                if (pin.length >= 4) {
+                    prefs.edit().putString("applock_pin", pin).apply()
+                    Toast.makeText(this, "PIN disimpan", Toast.LENGTH_SHORT).show()
+                    onComplete?.invoke()
+                } else {
+                    Toast.makeText(this, "PIN minimal 4 angka", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun launchAppWithLockCheck(app: AppEntry) {
+        if (isAppLocked(app.packageName)) {
+            verifyPinThen { openPackage(app.packageName) }
+        } else {
+            openPackage(app.packageName)
+        }
+    }
+
+    private fun openPackage(pkg: String) {
+        val intent = packageManager.getLaunchIntentForPackage(pkg)
+        if (intent != null) {
+            val count = prefs.getInt("count_$pkg", 0) + 1
+            prefs.edit().putInt("count_$pkg", count).apply()
+            startActivity(intent)
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PICK_WALLPAPER && resultCode == RESULT_OK && data?.data != null) {
+            val uri = data.data!!
+            val targets = arrayOf("Layar Beranda Saja", "Layar Kunci Saja", "Beranda & Layar Kunci")
+            AlertDialog.Builder(this, dialogThemeRes())
+                .setTitle("Terapkan Wallpaper ke:")
+                .setItems(targets) { _, choice ->
+                    try {
+                        val stream = contentResolver.openInputStream(uri)
+                        val bmp = BitmapFactory.decodeStream(stream)
+                        stream?.close()
+                        if (bmp != null) {
+                            val wm = WallpaperManager.getInstance(this)
+                            when (choice) {
+                                0 -> wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_SYSTEM)
+                                1 -> wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_LOCK)
+                                2 -> {
+                                    wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_SYSTEM)
+                                    wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_LOCK)
+                                }
+                            }
+                            Toast.makeText(this, "Wallpaper diterapkan!", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (_: Exception) {
+                        Toast.makeText(this, "Gagal memuat wallpaper", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                .show()
+        } else if (requestCode == REQ_PICK_WIDGET && data != null) {
+            val widgetId = data.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
+            if (resultCode == RESULT_OK && widgetId != -1) {
+                val info = appWidgetManager.getAppWidgetInfo(widgetId)
+                if (info?.configure != null) {
+                    val cfgIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).apply {
+                        component = info.configure
+                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                    }
+                    startActivityForResult(cfgIntent, REQ_CONFIGURE_WIDGET)
+                } else {
+                    attachWidgetToHome(widgetId)
+                }
+            } else if (widgetId != -1) {
+                appWidgetHost.deleteAppWidgetId(widgetId)
+            }
+        } else if (requestCode == REQ_CONFIGURE_WIDGET && data != null) {
+            val widgetId = data.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
+            if (resultCode == RESULT_OK && widgetId != -1) attachWidgetToHome(widgetId)
+        }
+    }
+
+    private fun attachWidgetToHome(widgetId: Int) {
+        val info = appWidgetManager.getAppWidgetInfo(widgetId) ?: return
+        val hostView = appWidgetHost.createView(this, widgetId, info)
+        hostView.setAppWidget(widgetId, info)
+        widgetContainer.removeAllViews()
+        widgetContainer.addView(hostView, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(125)
+        ).apply { bottomMargin = dp(6) })
+    }
+
+    private fun attachTouchScaleFeedback(target: View) {
+        target.setOnTouchListener { v, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.90f).scaleY(0.90f).setDuration(90).start()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+            }
+            false
+        }
+    }
+
+    private fun attachBounceAnim(v: View) {
+        v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(80).withEndAction {
+            v.animate().scaleX(1f).scaleY(1f).setDuration(130).start()
+        }.start()
+    }
+
+    private fun createRoundBg(fillColor: Int, radius: Float, strokeColor: Int): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(fillColor)
+            cornerRadius = radius
+            if (strokeColor != Color.TRANSPARENT) setStroke(dp(1), strokeColor)
+        }
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    override fun onBackPressed() {
+        when {
+            isFolderOpen -> closeFolderOverlay()
+            isDrawerOpen -> closeAppDrawer()
+            isSneakPeekOpen -> exitSneakPeekMode()
+        }
+    }
+
+    // --- MESIN PEMBACA ICON PACK PIHAK KETIGA ---
+    inner class IconPackEngine(private val ctx: Context) {
+        private var packPkg: String = ""
+        private var packRes: Resources? = null
+        private val componentMap = HashMap<String, String>()
+        private val packageMap = HashMap<String, String>()
+        private val iconCache = HashMap<String, Drawable>()
+        private val iconBacks = mutableListOf<String>()
+        private var iconMask: String? = null
+        private var iconUpon: String? = null
+        private var iconScale: Float = 0.85f
+
+        fun findInstalledIconPacks(): List<Pair<String, String>> {
+            val pm = ctx.packageManager
+            val found = LinkedHashMap<String, String>()
+            val intents = listOf(
+                Intent("org.adw.launcher.THEMES"),
+                Intent("com.novalauncher.THEME"),
+                Intent("com.gau.go.launcherex.theme"),
+                Intent(Intent.ACTION_MAIN).addCategory("com.anddoes.launcher.THEME"),
+                Intent(Intent.ACTION_MAIN).addCategory("com.fede.launcher.THEME_ICONPACK")
+            )
+            for (intent in intents) {
+                val list = pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                for (ri in list) {
+                    val pkg = ri.activityInfo.packageName
+                    if (!found.containsKey(pkg)) found[pkg] = ri.loadLabel(pm).toString()
+                }
+            }
+            return found.map { Pair(it.key, it.value) }.sortedBy { it.second.lowercase() }
+        }
+
+        fun loadIconPack(pkg: String) {
+            packPkg = pkg
+            packRes = null
+            componentMap.clear()
+            packageMap.clear()
+            iconCache.clear()
+            iconBacks.clear()
+            iconMask = null
+            iconUpon = null
+            iconScale = 0.85f
+            if (pkg.isEmpty()) return
+
+            try {
+                val res = ctx.packageManager.getResourcesForApplication(pkg)
+                packRes = res
+                val xmlId = res.getIdentifier("appfilter", "xml", pkg)
+                if (xmlId != 0) {
+                    parseAppFilter(res.getXml(xmlId))
+                } else {
+                    val stream = res.assets.open("appfilter.xml")
+                    val parser = XmlPullParserFactory.newInstance().newPullParser()
+                    parser.setInput(stream, "UTF-8")
+                    parseAppFilter(parser)
+                    stream.close()
+                }
+            } catch (_: Exception) {
+                packPkg = ""
+                packRes = null
+            }
+        }
+
+        private fun parseAppFilter(parser: XmlPullParser) {
+            var event = parser.eventType
+            while (event != XmlPullParser.END_DOCUMENT) {
+                if (event == XmlPullParser.START_TAG) {
+                    when (parser.name) {
+                        "item" -> {
+                            val comp = parser.getAttributeValue(null, "component")
+                            val drawable = parser.getAttributeValue(null, "drawable")
+                            if (!comp.isNullOrEmpty() && !drawable.isNullOrEmpty()) {
+                                componentMap[comp] = drawable
+                                val start = comp.indexOf('{')
+                                val slash = comp.indexOf('/')
+                                if (start != -1 && slash > start) {
+                                    val pkgName = comp.substring(start + 1, slash)
+                                    if (!packageMap.containsKey(pkgName)) packageMap[pkgName] = drawable
+                                }
+                            }
+                        }
+                        "iconback" -> for (i in 0 until parser.attributeCount) {
+                            parser.getAttributeValue(i)?.let { if (it.isNotEmpty()) iconBacks.add(it) }
+                        }
+                        "iconmask" -> if (parser.attributeCount > 0) iconMask = parser.getAttributeValue(0)
+                        "iconupon" -> if (parser.attributeCount > 0) iconUpon = parser.getAttributeValue(0)
+                        "scale" -> parser.getAttributeValue(null, "factor")?.toFloatOrNull()?.let {
+                            if (it in 0.3f..1.2f) iconScale = it
+                        }
+                    }
+                }
+                event = parser.next()
+            }
+        }
+
+        fun getThemedIcon(component: ComponentName, fallback: Drawable): Drawable {
+            if (packPkg.isEmpty() || packRes == null) return fallback
+            val key = "ComponentInfo{${component.packageName}/${component.className}}"
+            iconCache[key]?.let { return it }
+
+            val drawableName = componentMap[key] ?: packageMap[component.packageName]
+            if (drawableName != null) {
+                loadPackDrawable(drawableName)?.let {
+                    iconCache[key] = it
+                    return it
+                }
+            }
+            if (iconBacks.isNotEmpty() || iconMask != null || iconUpon != null) {
+                composeMaskedIcon(fallback, component.packageName.hashCode())?.let {
+                    iconCache[key] = it
+                    return it
+                }
+            }
+            return fallback
+        }
+
+        private fun loadPackDrawable(name: String): Drawable? {
+            val res = packRes ?: return null
+            return try {
+                val id = res.getIdentifier(name, "drawable", packPkg)
+                if (id != 0) res.getDrawable(id, null) else null
+            } catch (_: Exception) { null }
+        }
+
+        private fun composeMaskedIcon(base: Drawable, seed: Int): Drawable? {
+            return try {
+                val size = 144
+                val result = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(result)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+                if (iconBacks.isNotEmpty()) {
+                    loadPackDrawable(iconBacks[abs(seed) % iconBacks.size])?.let {
+                        it.setBounds(0, 0, size, size)
+                        it.draw(canvas)
+                    }
+                }
+                val scaled = (size * iconScale).toInt()
+                val offset = (size - scaled) / 2
+                base.setBounds(offset, offset, offset + scaled, offset + scaled)
+                base.draw(canvas)
+
+                iconMask?.let { maskName ->
+                    loadPackDrawable(maskName)?.let { maskDrawable ->
+                        val maskBmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                        val maskCanvas = Canvas(maskBmp)
+                        maskDrawable.setBounds(0, 0, size, size)
+                        maskDrawable.draw(maskCanvas)
+                        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+                        canvas.drawBitmap(maskBmp, 0f, 0f, paint)
+                        paint.xfermode = null
+                    }
+                }
+                iconUpon?.let { uponName ->
+                    loadPackDrawable(uponName)?.let {
+                        it.setBounds(0, 0, size, size)
+                        it.draw(canvas)
+                    }
+                }
+                BitmapDrawable(ctx.resources, result)
+            } catch (_: Exception) { null }
+        }
+    }
+
+    // --- KOMPONEN HALAMAN GESER DENGAN EFEK TRANSISI ---
+    inner class ZenPagerView(context: Context) : FrameLayout(context) {
+        private val pages = mutableListOf<View>()
+        private var currentPage = 0
+        private var scrollOffset = 0f
+        private var downX = 0f
+        private var downY = 0f
+        private var startOffset = 0f
+        private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+
+        var effect: ScrollEffect = ScrollEffect.TURNTABLE
+        var onPageChanged: ((Int, Int) -> Unit)? = null
+
+        fun setPages(newPages: List<View>) {
+            removeAllViews()
+            pages.clear()
+            pages.addAll(newPages)
+            pages.forEach { addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)) }
+            currentPage = currentPage.coerceIn(0, maxOf(0, pages.size - 1))
+            scrollOffset = currentPage.toFloat()
+            post {
+                applyTransforms()
+                onPageChanged?.invoke(currentPage, pages.size)
+            }
+        }
+
+        fun playPreviewBounce() {
+            if (pages.isEmpty()) return
+            val anim = ValueAnimator.ofFloat(currentPage.toFloat(), currentPage + 0.35f, currentPage.toFloat())
+            anim.duration = 550
+            anim.addUpdateListener {
+                scrollOffset = it.animatedValue as Float
+                applyTransforms()
+            }
+            anim.start()
+        }
+
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            if (pages.size <= 1) return false
+            when (ev.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.x
+                    downY = ev.y
+                    startOffset = scrollOffset
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.x - downX
+                    val dy = ev.y - downY
+                    if (abs(dx) > touchSlop && abs(dx) > abs(dy) * 1.2f) return true
+                }
+            }
+            return false
+        }
+
+        override fun onTouchEvent(ev: MotionEvent): Boolean {
+            if (pages.size <= 1 || width == 0) return false
+            when (ev.action) {
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.x - downX
+                    scrollOffset = (startOffset - dx / width.toFloat()).coerceIn(0f, (pages.size - 1).toFloat())
+                    applyTransforms()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val target = Math.round(scrollOffset).coerceIn(0, pages.size - 1)
+                    smoothSnapTo(target)
+                }
+            }
+            return true
+        }
+
+        private fun smoothSnapTo(targetPage: Int) {
+            currentPage = targetPage
+            val anim = ValueAnimator.ofFloat(scrollOffset, targetPage.toFloat())
+            anim.duration = 240
+            anim.interpolator = DecelerateInterpolator()
+            anim.addUpdateListener {
+                scrollOffset = it.animatedValue as Float
+                applyTransforms()
+            }
+            anim.start()
+            onPageChanged?.invoke(currentPage, pages.size)
+        }
+
+        private fun applyTransforms() {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f) return
+
+            for (i in pages.indices) {
+                val page = pages[i]
+                val pos = i - scrollOffset
+                if (pos <= -1f || pos >= 1f) {
+                    page.visibility = View.INVISIBLE
+                    continue
+                }
+                page.visibility = View.VISIBLE
+                page.rotation = 0f
+                page.scaleX = 1f
+                page.scaleY = 1f
+                page.alpha = 1f
+
+                when (effect) {
+                    ScrollEffect.CLASSIC -> page.translationX = pos * w
+                    ScrollEffect.TURNTABLE -> {
+                        page.translationX = pos * w
+                        page.pivotX = w * 0.5f
+                        page.pivotY = h
+                        page.rotation = 22f * pos
+                        page.alpha = 1f - abs(pos) * 0.25f
+                    }
+                    ScrollEffect.DEPTH -> {
+                        if (pos <= 0f) page.translationX = pos * w
+                        else {
+                            page.translationX = 0f
+                            val scale = 0.82f + 0.18f * (1f - pos)
+                            page.scaleX = scale
+                            page.scaleY = scale
+                            page.alpha = 1f - pos
+                        }
+                    }
+                    ScrollEffect.ZOOM_OUT -> {
+                        page.translationX = pos * w
+                        val scale = maxOf(0.84f, 1f - abs(pos) * 0.16f)
+                        page.scaleX = scale
+                        page.scaleY = scale
+                        page.alpha = maxOf(0.5f, 1f - abs(pos) * 0.5f)
+                    }
+                }
+            }
+        }
+    }
+}
