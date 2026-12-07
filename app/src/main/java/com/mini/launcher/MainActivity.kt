@@ -6,12 +6,14 @@ import android.app.AlertDialog
 import android.app.WallpaperManager
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
-import android.graphics.BitmapFactory
-import android.graphics.Color
-import android.graphics.Typeface
+import android.content.pm.PackageManager
+import android.content.res.Resources
+import android.graphics.*
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -22,20 +24,18 @@ import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
-import android.view.GestureDetector
-import android.view.Gravity
-import android.view.MotionEvent
-import android.view.View
-import android.view.ViewConfiguration
-import android.view.ViewGroup
+import android.view.*
 import android.view.animation.DecelerateInterpolator
 import android.widget.*
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
 import kotlin.math.abs
 import kotlin.math.ceil
 
 data class AppEntry(
     val label: String,
     val packageName: String,
+    val componentName: ComponentName,
     val icon: Drawable,
     val category: String,
     val launchCount: Int
@@ -48,10 +48,30 @@ enum class ScrollEffect(val title: String) {
     ZOOM_OUT("Zoom Out")
 }
 
+enum class LauncherTheme(
+    val title: String,
+    val barBg: String,
+    val borderColor: String,
+    val accentColor: String,
+    val folderBg: String,
+    val barTextColor: String,
+    val isLightDialog: Boolean
+) {
+    ZEN_DARK("Zen Dark (Gelap Transparan)", "#6615181E", "#44FFFFFF", "#CC1E88E5", "#66232834", "#FFFFFF", false),
+    ZEN_LIGHT("Zen Light (Kaca Terang)", "#CCFFFFFF", "#55000000", "#FF1976D2", "#CCE8EEF5", "#1A1C20", true),
+    ZEN_BLUE("Zen Blue (Biru ASUS)", "#770A2540", "#664FC3F7", "#FF0288D1", "#7710365C", "#FFFFFF", false),
+    EMERALD("Emerald (Hijau Zamrud)", "#770B2E23", "#664DB6AC", "#FF00897B", "#77124233", "#FFFFFF", false),
+    CRIMSON("Crimson (Merah Senja)", "#77361018", "#66EF9A9A", "#FFD32F2F", "#774D1823", "#FFFFFF", false),
+    VIOLET("Royal Violet (Ungu Neon)", "#77221138", "#66CE93D8", "#FF8E24AA", "#7731194F", "#FFFFFF", false)
+}
+
 class MainActivity : Activity() {
 
     private val prefs by lazy { getSharedPreferences("zen_launcher_prefs", Context.MODE_PRIVATE) }
     private lateinit var rootLayout: FrameLayout
+    private lateinit var searchBar: LinearLayout
+    private lateinit var searchText: TextView
+    private lateinit var menuBtn: TextView
     private lateinit var pagerView: ZenPagerView
     private lateinit var pageIndicator: TextView
     private lateinit var dockContainer: LinearLayout
@@ -60,6 +80,7 @@ class MainActivity : Activity() {
 
     private lateinit var appWidgetManager: AppWidgetManager
     private lateinit var appWidgetHost: AppWidgetHost
+    private lateinit var iconPackEngine: IconPackEngine
 
     private var allApps: List<AppEntry> = emptyList()
 
@@ -82,14 +103,33 @@ class MainActivity : Activity() {
         get() = ScrollEffect.values().getOrElse(prefs.getInt("scroll_effect", 1)) { ScrollEffect.TURNTABLE }
         set(v) = prefs.edit().putInt("scroll_effect", v.ordinal).apply()
 
+    private var currentTheme: LauncherTheme
+        get() = LauncherTheme.values().getOrElse(prefs.getInt("color_theme", 0)) { LauncherTheme.ZEN_DARK }
+        set(v) = prefs.edit().putInt("color_theme", v.ordinal).apply()
+
+    private var gridCols: Int
+        get() = prefs.getInt("grid_cols", 4)
+        set(v) = prefs.edit().putInt("grid_cols", v).apply()
+
+    private var gridRows: Int
+        get() = prefs.getInt("grid_rows", 4)
+        set(v) = prefs.edit().putInt("grid_rows", v).apply()
+
+    private var selectedIconPack: String
+        get() = prefs.getString("icon_pack_pkg", "") ?: ""
+        set(v) = prefs.edit().putString("icon_pack_pkg", v).apply()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         appWidgetManager = AppWidgetManager.getInstance(this)
         appWidgetHost = AppWidgetHost(this, 2048)
+        iconPackEngine = IconPackEngine(this)
+        iconPackEngine.loadIconPack(selectedIconPack)
 
         setupSwipeUpGesture()
         buildMainUI()
+        applyThemeToChrome()
         refreshLauncherData()
     }
 
@@ -106,6 +146,14 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refreshLauncherData()
+    }
+
+    private fun dialogThemeRes(): Int {
+        return if (currentTheme.isLightDialog) {
+            android.R.style.Theme_DeviceDefault_Light_Dialog_Alert
+        } else {
+            android.R.style.Theme_DeviceDefault_Dialog_Alert
+        }
     }
 
     private fun setupSwipeUpGesture() {
@@ -138,23 +186,20 @@ class MainActivity : Activity() {
         }
 
         // 1. Bilah Pencarian Cerdas & Penemuan Kontekstual
-        val searchBar = LinearLayout(this).apply {
+        searchBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16), dp(11), dp(16), dp(11))
-            background = createRoundBg(Color.parseColor("#6615181E"), dp(24).toFloat(), Color.parseColor("#44FFFFFF"))
             setOnClickListener { showSmartSearchDialog() }
         }
-        val searchText = TextView(this).apply {
+        searchText = TextView(this).apply {
             text = "🔍  Cari aplikasi & rekomendasi cerdas..."
             textSize = 14f
-            setTextColor(Color.parseColor("#E6FFFFFF"))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val menuBtn = TextView(this).apply {
+        menuBtn = TextView(this).apply {
             text = "⚙"
             textSize = 18f
-            setTextColor(Color.WHITE)
             setPadding(dp(8), 0, 0, 0)
             setOnClickListener { showQuickManageMenu() }
         }
@@ -205,7 +250,6 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setPadding(dp(8), dp(8), dp(8), dp(8))
-            background = createRoundBg(Color.parseColor("#5512151C"), dp(22).toFloat(), Color.parseColor("#33FFFFFF"))
         }
         mainColumn.addView(dockContainer, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -213,6 +257,18 @@ class MainActivity : Activity() {
 
         rootLayout.addView(mainColumn)
         setContentView(rootLayout)
+    }
+
+    private fun applyThemeToChrome() {
+        val t = currentTheme
+        val barFill = Color.parseColor(t.barBg)
+        val stroke = Color.parseColor(t.borderColor)
+        val txtColor = Color.parseColor(t.barTextColor)
+
+        searchBar.background = createRoundBg(barFill, dp(24).toFloat(), stroke)
+        searchText.setTextColor(txtColor)
+        menuBtn.setTextColor(txtColor)
+        dockContainer.background = createRoundBg(barFill, dp(22).toFloat(), stroke)
     }
 
     private fun refreshLauncherData() {
@@ -226,10 +282,14 @@ class MainActivity : Activity() {
             .filter { !hidden.contains(it.activityInfo.packageName) }
             .map { info ->
                 val pkg = info.activityInfo.packageName
+                val comp = ComponentName(pkg, info.activityInfo.name)
+                val defaultIcon = info.loadIcon(pm)
+                val themedIcon = iconPackEngine.getThemedIcon(comp, defaultIcon)
                 AppEntry(
                     label = info.loadLabel(pm).toString(),
                     packageName = pkg,
-                    icon = info.loadIcon(pm),
+                    componentName = comp,
+                    icon = themedIcon,
                     category = detectSmartCategory(info.activityInfo.applicationInfo, pkg),
                     launchCount = prefs.getInt("count_$pkg", 0)
                 )
@@ -264,7 +324,8 @@ class MainActivity : Activity() {
     }
 
     private fun renderHomePages() {
-        val items = mutableListOf<Any>() // Bisa berisi Pair(FolderName, List<AppEntry>) atau AppEntry
+        val items = mutableListOf<Any>()
+        val perPage = gridCols * gridRows
 
         if (isSmartGroupEnabled) {
             val grouped = allApps.groupBy { it.category }
@@ -279,20 +340,16 @@ class MainActivity : Activity() {
             }
         } else {
             if (isTwoLayerMode) {
-                // Mode 2 Lapisan: tampilkan 16 aplikasi teratas/sering dipakai di layar beranda
-                items.addAll(allApps.sortedByDescending { it.launchCount }.take(16))
+                items.addAll(allApps.sortedByDescending { it.launchCount }.take(perPage))
             } else {
-                // Mode 1 Lapisan: semua aplikasi tersebar di halaman beranda
                 items.addAll(allApps)
             }
         }
 
-        // Jika mode 1 lapisan dan smart group aktif, pastikan semua sisa aplikasi ikut tampil
         if (!isTwoLayerMode && isSmartGroupEnabled && items.isEmpty()) {
             items.addAll(allApps)
         }
 
-        val perPage = 16 // Grid 4x4
         val pageCount = maxOf(1, ceil(items.size / perPage.toDouble()).toInt())
         val pages = mutableListOf<View>()
 
@@ -309,16 +366,16 @@ class MainActivity : Activity() {
         val pageGrid = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.TOP
-            setPadding(dp(4), dp(8), dp(4), dp(4))
+            setPadding(dp(2), dp(6), dp(2), dp(2))
         }
 
-        for (row in 0 until 4) {
+        for (row in 0 until gridRows) {
             val rowLayout = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                weightSum = 4f
+                weightSum = gridCols.toFloat()
             }
-            for (col in 0 until 4) {
-                val idx = row * 4 + col
+            for (col in 0 until gridCols) {
+                val idx = row * gridCols + col
                 val cell = if (idx < slice.size) {
                     val item = slice[idx]
                     if (item is AppEntry) {
@@ -341,10 +398,14 @@ class MainActivity : Activity() {
     }
 
     private fun createAppIconView(app: AppEntry): View {
+        val isCompact = gridCols >= 5 || gridRows >= 5
+        val iconSize = if (isCompact) dp(42) else dp(50)
+        val fontSize = if (isCompact) 10.5f else 11.5f
+
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(4), dp(6), dp(4), dp(6))
+            setPadding(dp(2), dp(4), dp(2), dp(4))
             setOnClickListener { launchAppWithLockCheck(app) }
             setOnLongClickListener {
                 showAppOptionsDialog(app)
@@ -355,37 +416,46 @@ class MainActivity : Activity() {
         val iconView = ImageView(this).apply {
             setImageDrawable(app.icon)
         }
-        box.addView(iconView, LinearLayout.LayoutParams(dp(50), dp(50)))
+        box.addView(iconView, LinearLayout.LayoutParams(iconSize, iconSize))
 
         val lockBadge = if (isAppLocked(app.packageName)) "🔒 " else ""
         val label = TextView(this).apply {
             text = lockBadge + app.label
-            textSize = 11.5f
+            textSize = fontSize
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             setShadowLayer(4f, 1f, 1f, Color.BLACK)
-            setPadding(0, dp(4), 0, 0)
+            setPadding(0, dp(3), 0, 0)
         }
         box.addView(label)
         return box
     }
 
     private fun createFolderIconView(title: String, apps: List<AppEntry>): View {
+        val isCompact = gridCols >= 5 || gridRows >= 5
+        val folderSize = if (isCompact) dp(42) else dp(50)
+        val miniSize = if (isCompact) dp(14) else dp(17)
+        val fontSize = if (isCompact) 10.5f else 11.5f
+        val t = currentTheme
+
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(4), dp(6), dp(4), dp(6))
+            setPadding(dp(2), dp(4), dp(2), dp(4))
             setOnClickListener { showFolderPopup(title, apps) }
         }
 
-        // Kotak pratinjau 2x2 ikon mini ala ASUS Smart Group
         val folderSquare = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(6), dp(6), dp(6), dp(6))
-            background = createRoundBg(Color.parseColor("#66232834"), dp(16).toFloat(), Color.parseColor("#66FFFFFF"))
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = createRoundBg(
+                Color.parseColor(t.folderBg),
+                dp(15).toFloat(),
+                Color.parseColor(t.borderColor)
+            )
         }
 
         for (r in 0 until 2) {
@@ -398,23 +468,23 @@ class MainActivity : Activity() {
                 val miniIcon = ImageView(this).apply {
                     if (idx < apps.size) setImageDrawable(apps[idx].icon)
                 }
-                miniRow.addView(miniIcon, LinearLayout.LayoutParams(dp(17), dp(17)).apply {
+                miniRow.addView(miniIcon, LinearLayout.LayoutParams(miniSize, miniSize).apply {
                     setMargins(dp(1), dp(1), dp(1), dp(1))
                 })
             }
             folderSquare.addView(miniRow)
         }
-        box.addView(folderSquare, LinearLayout.LayoutParams(dp(50), dp(50)))
+        box.addView(folderSquare, LinearLayout.LayoutParams(folderSize, folderSize))
 
         val label = TextView(this).apply {
             text = title
-            textSize = 11.5f
+            textSize = fontSize
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             setShadowLayer(4f, 1f, 1f, Color.BLACK)
-            setPadding(0, dp(4), 0, 0)
+            setPadding(0, dp(3), 0, 0)
         }
         box.addView(label)
         return box
@@ -423,9 +493,9 @@ class MainActivity : Activity() {
     private fun renderDock() {
         dockContainer.removeAllViews()
         val favorites = allApps.sortedByDescending { it.launchCount }.take(4)
+        val accent = Color.parseColor(currentTheme.accentColor)
 
         if (isTwoLayerMode) {
-            // 2 ikon kiri + Tombol App Drawer tengah + 2 ikon kanan
             favorites.take(2).forEach { app ->
                 dockContainer.addView(createDockItem(app), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             }
@@ -440,7 +510,7 @@ class MainActivity : Activity() {
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
                 setTextColor(Color.WHITE)
-                background = createRoundBg(Color.parseColor("#CC1E88E5"), dp(25).toFloat(), Color.WHITE)
+                background = createRoundBg(accent, dp(25).toFloat(), Color.WHITE)
             }
             drawerBtn.addView(circle, LinearLayout.LayoutParams(dp(48), dp(48)))
             dockContainer.addView(drawerBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -449,7 +519,6 @@ class MainActivity : Activity() {
                 dockContainer.addView(createDockItem(app), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             }
         } else {
-            // Mode 1 Lapisan: 4 pintasan cepat di dock
             favorites.forEach { app ->
                 dockContainer.addView(createDockItem(app), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             }
@@ -495,7 +564,7 @@ class MainActivity : Activity() {
                 }
             }
         }
-        dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        dialog = AlertDialog.Builder(this, dialogThemeRes())
             .setTitle("📁  $title (${apps.size})")
             .setView(grid)
             .setPositiveButton("Tutup", null)
@@ -515,7 +584,7 @@ class MainActivity : Activity() {
         wrapper.addView(searchInput)
 
         val grid = GridView(this).apply {
-            numColumns = 4
+            numColumns = gridCols
             verticalSpacing = dp(10)
             setPadding(0, dp(10), 0, 0)
         }
@@ -555,7 +624,7 @@ class MainActivity : Activity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
         })
 
-        dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        dialog = AlertDialog.Builder(this, dialogThemeRes())
             .setTitle("Semua Aplikasi (${allApps.size})")
             .setView(wrapper)
             .setNegativeButton("Tutup", null)
@@ -575,7 +644,7 @@ class MainActivity : Activity() {
         val subtitle = TextView(this).apply {
             text = "✨ Rekomendasi Kontekstual (Sering Dipakai)"
             textSize = 12f
-            setTextColor(Color.parseColor("#80CBC4"))
+            setTextColor(Color.parseColor(currentTheme.accentColor))
             setPadding(0, dp(8), 0, dp(8))
         }
         val grid = GridView(this).apply {
@@ -622,7 +691,7 @@ class MainActivity : Activity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
         })
 
-        dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        dialog = AlertDialog.Builder(this, dialogThemeRes())
             .setTitle("Pencarian Cerdas")
             .setView(wrapper)
             .setNegativeButton("Tutup", null)
@@ -631,54 +700,132 @@ class MainActivity : Activity() {
 
     // --- MENU SWIPE-UP: KELOLA LAYAR BERANDA ---
     private fun showQuickManageMenu() {
-        val modeLabel = if (isTwoLayerMode) "Mode: Dua Lapisan (Pakai App Drawer)" else "Mode: Satu Lapisan (Semua di Beranda)"
+        val modeLabel = if (isTwoLayerMode) "Mode: Dua Lapisan (App Drawer)" else "Mode: Satu Lapisan (Semua di Beranda)"
         val groupLabel = if (isSmartGroupEnabled) "Smart Group Folder: AKTIF" else "Smart Group Folder: NONAKTIF"
-        val effectLabel = "Efek Gulir: ${currentEffect.title}"
+        val gridLabel = "Ukuran Grid: ${gridCols}×${gridRows}"
+        val packName = iconPackEngine.getActivePackLabel()
 
         val options = arrayOf(
+            "🎨  Paket Ikon: $packName",
+            "🌈  Tema Warna: ${currentTheme.title}",
+            "📐  $gridLabel",
             "📑  $modeLabel",
             "📁  $groupLabel",
-            "🎞  $effectLabel",
+            "🎞  Efek Gulir: ${currentEffect.title}",
             "🖼  Atur Wallpaper (Beranda / Layar Kunci)",
             "🧩  Tambah Widget ke Beranda",
-            "👁‍🗨  Kelola Aplikasi Tersembunyi (Hide App)",
+            "👁‍🗨  Aplikasi Tersembunyi (Hide App)",
             "🔐  Ubah PIN AppLock"
         )
 
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(this, dialogThemeRes())
             .setTitle("Kelola Layar Beranda")
             .setItems(options) { _, which ->
                 when (which) {
-                    0 -> {
+                    0 -> showIconPackPicker()
+                    1 -> showColorThemePicker()
+                    2 -> showGridSizePicker()
+                    3 -> {
                         isTwoLayerMode = !isTwoLayerMode
                         refreshLauncherData()
-                        Toast.makeText(this, if (isTwoLayerMode) "Beralih ke Mode 2 Lapisan" else "Beralih ke Mode 1 Lapisan", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, if (isTwoLayerMode) "Mode 2 Lapisan Aktif" else "Mode 1 Lapisan Aktif", Toast.LENGTH_SHORT).show()
                     }
-                    1 -> {
+                    4 -> {
                         isSmartGroupEnabled = !isSmartGroupEnabled
                         refreshLauncherData()
-                        Toast.makeText(this, if (isSmartGroupEnabled) "Smart Group Diaktifkan" else "Smart Group Dimatikan", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, if (isSmartGroupEnabled) "Smart Group Aktif" else "Smart Group Nonaktif", Toast.LENGTH_SHORT).show()
                     }
-                    2 -> showScrollEffectPicker()
-                    3 -> pickWallpaperImage()
-                    4 -> pickAndroidWidget()
-                    5 -> verifyPinThen { showHiddenAppsManager() }
-                    6 -> showSetPinDialog(null)
+                    5 -> showScrollEffectPicker()
+                    6 -> pickWallpaperImage()
+                    7 -> pickAndroidWidget()
+                    8 -> verifyPinThen { showHiddenAppsManager() }
+                    9 -> showSetPinDialog(null)
                 }
             }
             .setNegativeButton("Tutup", null)
             .show()
     }
 
+    // --- PEMILIH ICON PACK PIHAK KETIGA ---
+    private fun showIconPackPicker() {
+        val packs = iconPackEngine.findInstalledIconPacks()
+        val labels = mutableListOf("Bawaan Sistem (Default)")
+        val packages = mutableListOf("")
+
+        for ((pkg, title) in packs) {
+            labels.add(title)
+            packages.add(pkg)
+        }
+
+        val currentIdx = packages.indexOf(selectedIconPack).coerceAtLeast(0)
+
+        AlertDialog.Builder(this, dialogThemeRes())
+            .setTitle(if (packs.isEmpty()) "Pilih Paket Ikon (Belum ada Icon Pack terinstal)" else "Pilih Paket Ikon")
+            .setSingleChoiceItems(labels.toTypedArray(), currentIdx) { dialog, idx ->
+                val chosenPkg = packages[idx]
+                selectedIconPack = chosenPkg
+                iconPackEngine.loadIconPack(chosenPkg)
+                refreshLauncherData()
+                Toast.makeText(this, "Paket Ikon: ${labels[idx]}", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    // --- PEMILIH TEMA WARNA ---
+    private fun showColorThemePicker() {
+        val themes = LauncherTheme.values()
+        val names = themes.map { it.title }.toTypedArray()
+        AlertDialog.Builder(this, dialogThemeRes())
+            .setTitle("Pilih Tema Warna")
+            .setSingleChoiceItems(names, currentTheme.ordinal) { dialog, idx ->
+                currentTheme = themes[idx]
+                applyThemeToChrome()
+                refreshLauncherData()
+                Toast.makeText(this, "Tema: ${currentTheme.title}", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+            }
+            .show()
+    }
+
+    // --- PEMILIH UKURAN GRID (4x4, 4x5, 5x5) ---
+    private fun showGridSizePicker() {
+        val labels = arrayOf(
+            "4 × 4 (16 ikon per halaman)",
+            "4 × 5 (20 ikon per halaman)",
+            "5 × 5 (25 ikon per halaman)"
+        )
+        val currentIdx = when {
+            gridCols == 4 && gridRows == 4 -> 0
+            gridCols == 4 && gridRows == 5 -> 1
+            else -> 2
+        }
+        AlertDialog.Builder(this, dialogThemeRes())
+            .setTitle("Pilih Ukuran Grid Beranda")
+            .setSingleChoiceItems(labels, currentIdx) { dialog, idx ->
+                when (idx) {
+                    0 -> { gridCols = 4; gridRows = 4 }
+                    1 -> { gridCols = 4; gridRows = 5 }
+                    2 -> { gridCols = 5; gridRows = 5 }
+                }
+                refreshLauncherData()
+                pagerView.playPreviewBounce()
+                Toast.makeText(this, "Grid ${gridCols}×${gridRows} diterapkan", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+            }
+            .show()
+    }
+
     private fun showScrollEffectPicker() {
         val effects = ScrollEffect.values()
         val names = effects.map { it.title }.toTypedArray()
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(this, dialogThemeRes())
             .setTitle("Pilih Efek Transisi Halaman")
             .setSingleChoiceItems(names, currentEffect.ordinal) { dialog, idx ->
                 currentEffect = effects[idx]
                 pagerView.effect = currentEffect
-                pagerView.playPreviewBounce() // Pratinjau langsung (Sneak Peek)
+                pagerView.playPreviewBounce()
                 dialog.dismiss()
             }
             .show()
@@ -707,7 +854,7 @@ class MainActivity : Activity() {
             "🙈  Sembunyikan Aplikasi (Hide App)",
             "ℹ  Info Aplikasi"
         )
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(this, dialogThemeRes())
             .setTitle(app.label)
             .setItems(actions) { _, which ->
                 when (which) {
@@ -747,7 +894,7 @@ class MainActivity : Activity() {
             }
         }.toTypedArray()
 
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(this, dialogThemeRes())
             .setTitle("Aplikasi Tersembunyi (Ketuk untuk Tampilkan)")
             .setItems(names) { _, idx ->
                 toggleHideApp(hiddenPkgs[idx])
@@ -786,7 +933,7 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
             hint = "Masukkan PIN 4 digit"
         }
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(this, dialogThemeRes())
             .setTitle("🔐 Verifikasi PIN")
             .setView(input)
             .setPositiveButton("Buka") { _, _ ->
@@ -805,7 +952,7 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
             hint = "Buat PIN baru (minimal 4 angka)"
         }
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(this, dialogThemeRes())
             .setTitle("Atur PIN AppLock & Hide App")
             .setView(input)
             .setPositiveButton("Simpan") { _, _ ->
@@ -844,7 +991,7 @@ class MainActivity : Activity() {
         if (requestCode == REQ_PICK_WALLPAPER && resultCode == RESULT_OK && data?.data != null) {
             val uri = data.data!!
             val targets = arrayOf("Layar Beranda Saja", "Layar Kunci Saja", "Beranda & Layar Kunci")
-            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            AlertDialog.Builder(this, dialogThemeRes())
                 .setTitle("Terapkan Wallpaper ke:")
                 .setItems(targets) { _, choice ->
                     try {
@@ -915,6 +1062,203 @@ class MainActivity : Activity() {
 
     override fun onBackPressed() {
         // Layar utama tidak tertutup tombol kembali
+    }
+
+    // --- MESIN PEMBACA ICON PACK PIHAK KETIGA ---
+    inner class IconPackEngine(private val ctx: Context) {
+        private var packPkg: String = ""
+        private var packRes: Resources? = null
+        private val componentMap = HashMap<String, String>()
+        private val packageMap = HashMap<String, String>()
+        private val iconCache = HashMap<String, Drawable>()
+        private val iconBacks = mutableListOf<String>()
+        private var iconMask: String? = null
+        private var iconUpon: String? = null
+        private var iconScale: Float = 0.85f
+
+        fun findInstalledIconPacks(): List<Pair<String, String>> {
+            val pm = ctx.packageManager
+            val found = LinkedHashMap<String, String>()
+            val intents = listOf(
+                Intent("org.adw.launcher.THEMES"),
+                Intent("com.novalauncher.THEME"),
+                Intent("com.gau.go.launcherex.theme"),
+                Intent(Intent.ACTION_MAIN).addCategory("com.anddoes.launcher.THEME"),
+                Intent(Intent.ACTION_MAIN).addCategory("com.fede.launcher.THEME_ICONPACK")
+            )
+            for (intent in intents) {
+                val list = pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                for (ri in list) {
+                    val pkg = ri.activityInfo.packageName
+                    if (!found.containsKey(pkg)) {
+                        found[pkg] = ri.loadLabel(pm).toString()
+                    }
+                }
+            }
+            return found.map { Pair(it.key, it.value) }.sortedBy { it.second.lowercase() }
+        }
+
+        fun getActivePackLabel(): String {
+            if (packPkg.isEmpty()) return "Bawaan Sistem"
+            return try {
+                val pm = ctx.packageManager
+                pm.getApplicationLabel(pm.getApplicationInfo(packPkg, 0)).toString()
+            } catch (e: Exception) {
+                "Bawaan Sistem"
+            }
+        }
+
+        fun loadIconPack(pkg: String) {
+            packPkg = pkg
+            packRes = null
+            componentMap.clear()
+            packageMap.clear()
+            iconCache.clear()
+            iconBacks.clear()
+            iconMask = null
+            iconUpon = null
+            iconScale = 0.85f
+
+            if (pkg.isEmpty()) return
+
+            try {
+                val res = ctx.packageManager.getResourcesForApplication(pkg)
+                packRes = res
+                val xmlId = res.getIdentifier("appfilter", "xml", pkg)
+                if (xmlId != 0) {
+                    parseAppFilter(res.getXml(xmlId))
+                } else {
+                    val stream = res.assets.open("appfilter.xml")
+                    val parser = XmlPullParserFactory.newInstance().newPullParser()
+                    parser.setInput(stream, "UTF-8")
+                    parseAppFilter(parser)
+                    stream.close()
+                }
+            } catch (_: Exception) {
+                packPkg = ""
+                packRes = null
+            }
+        }
+
+        private fun parseAppFilter(parser: XmlPullParser) {
+            var event = parser.eventType
+            while (event != XmlPullParser.END_DOCUMENT) {
+                if (event == XmlPullParser.START_TAG) {
+                    when (parser.name) {
+                        "item" -> {
+                            val comp = parser.getAttributeValue(null, "component")
+                            val drawable = parser.getAttributeValue(null, "drawable")
+                            if (!comp.isNullOrEmpty() && !drawable.isNullOrEmpty()) {
+                                componentMap[comp] = drawable
+                                val start = comp.indexOf('{')
+                                val slash = comp.indexOf('/')
+                                if (start != -1 && slash > start) {
+                                    val pkgName = comp.substring(start + 1, slash)
+                                    if (!packageMap.containsKey(pkgName)) {
+                                        packageMap[pkgName] = drawable
+                                    }
+                                }
+                            }
+                        }
+                        "iconback" -> {
+                            for (i in 0 until parser.attributeCount) {
+                                val v = parser.getAttributeValue(i)
+                                if (!v.isNullOrEmpty()) iconBacks.add(v)
+                            }
+                        }
+                        "iconmask" -> {
+                            if (parser.attributeCount > 0) iconMask = parser.getAttributeValue(0)
+                        }
+                        "iconupon" -> {
+                            if (parser.attributeCount > 0) iconUpon = parser.getAttributeValue(0)
+                        }
+                        "scale" -> {
+                            val f = parser.getAttributeValue(null, "factor")?.toFloatOrNull()
+                            if (f != null && f in 0.3f..1.2f) iconScale = f
+                        }
+                    }
+                }
+                event = parser.next()
+            }
+        }
+
+        fun getThemedIcon(component: ComponentName, fallback: Drawable): Drawable {
+            if (packPkg.isEmpty() || packRes == null) return fallback
+            val key = "ComponentInfo{${component.packageName}/${component.className}}"
+            iconCache[key]?.let { return it }
+
+            val drawableName = componentMap[key] ?: packageMap[component.packageName]
+            if (drawableName != null) {
+                loadPackDrawable(drawableName)?.let {
+                    iconCache[key] = it
+                    return it
+                }
+            }
+
+            if (iconBacks.isNotEmpty() || iconMask != null || iconUpon != null) {
+                composeMaskedIcon(fallback, component.packageName.hashCode())?.let {
+                    iconCache[key] = it
+                    return it
+                }
+            }
+
+            return fallback
+        }
+
+        private fun loadPackDrawable(name: String): Drawable? {
+            val res = packRes ?: return null
+            return try {
+                val id = res.getIdentifier(name, "drawable", packPkg)
+                if (id != 0) res.getDrawable(id, null) else null
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        private fun composeMaskedIcon(base: Drawable, seed: Int): Drawable? {
+            return try {
+                val size = 144
+                val result = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(result)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+                if (iconBacks.isNotEmpty()) {
+                    val backName = iconBacks[abs(seed) % iconBacks.size]
+                    loadPackDrawable(backName)?.let { back ->
+                        back.setBounds(0, 0, size, size)
+                        back.draw(canvas)
+                    }
+                }
+
+                val scaled = (size * iconScale).toInt()
+                val offset = (size - scaled) / 2
+                base.setBounds(offset, offset, offset + scaled, offset + scaled)
+                base.draw(canvas)
+
+                iconMask?.let { maskName ->
+                    loadPackDrawable(maskName)?.let { maskDrawable ->
+                        val maskBmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                        val maskCanvas = Canvas(maskBmp)
+                        maskDrawable.setBounds(0, 0, size, size)
+                        maskDrawable.draw(maskCanvas)
+                        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+                        canvas.drawBitmap(maskBmp, 0f, 0f, paint)
+                        paint.xfermode = null
+                    }
+                }
+
+                iconUpon?.let { uponName ->
+                    loadPackDrawable(uponName)?.let { upon ->
+                        upon.setBounds(0, 0, size, size)
+                        upon.draw(canvas)
+                    }
+                }
+
+                BitmapDrawable(ctx.resources, result)
+            } catch (_: Exception) {
+                null
+            }
+        }
     }
 
     // --- KOMPONEN HALAMAN GESER DENGAN EFEK TRANSISI ---
