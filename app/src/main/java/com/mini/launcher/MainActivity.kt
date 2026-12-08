@@ -11,28 +11,28 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.graphics.*
+import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
-import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
-import android.provider.AlarmClock
-import android.provider.CalendarContract
 import android.provider.Settings
+import android.speech.RecognizerIntent
 import android.text.Editable
 import android.text.InputType
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
 import android.view.*
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.*
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
-import java.text.SimpleDateFormat
-import java.util.*
 import kotlin.math.abs
 import kotlin.math.ceil
 
@@ -53,27 +53,24 @@ enum class ScrollEffect(val title: String) {
 }
 
 enum class LauncherFont(val title: String, val family: String, val style: Int) {
-    MODERN_SANS("Modern Sans", "sans-serif-medium", Typeface.NORMAL),
-    LIGHT_CLEAN("Light Elegan", "sans-serif-light", Typeface.NORMAL),
-    ROUNDED("Casual / Tegak", "sans-serif", Typeface.NORMAL),
-    BOLD_PRO("Tegas / Bold", "sans-serif-condensed", Typeface.BOLD)
+    ZEN_CLEAN("ZenUI Clean", "sans-serif", Typeface.NORMAL),
+    MEDIUM_PRO("Medium Modern", "sans-serif-medium", Typeface.NORMAL),
+    LIGHT_SLIM("Light Tipis", "sans-serif-light", Typeface.NORMAL),
+    CONDENSED("Condensed Tegas", "sans-serif-condensed", Typeface.BOLD)
 }
 
 enum class LauncherTheme(
     val title: String,
-    val glassBg: String,
-    val cardBg: String,
-    val borderColor: String,
-    val accentColor: String,
-    val textColor: String,
-    val subTextColor: String,
-    val isLight: Boolean
+    val searchPillBg: String,
+    val searchTextColor: String,
+    val drawerBg: String,
+    val sheetBg: String,
+    val accentColor: String
 ) {
-    ZEN_GLASS("Zen Glass (Gelap Kaca)", "#7812161F", "#E6141923", "#4DFFFFFF", "#FF2196F3", "#FFFFFFFF", "#B3FFFFFF", false),
-    CRYSTAL_LIGHT("Crystal Light (Kaca Terang)", "#B8FFFFFF", "#F2F5F7FA", "#4D000000", "#FF1976D2", "#FF14181F", "#B314181F", true),
-    ROG_DARK("ROG Cyber (Hitam Merah)", "#85140C10", "#EB1A0F14", "#55FF5252", "#FFFF1744", "#FFFFFFFF", "#B3FFCDD2", false),
-    ZEN_OCEAN("Zen Ocean (Biru Tua)", "#80091E36", "#EB0D2642", "#554FC3F7", "#FF00B0FF", "#FFFFFFFF", "#B3B3E5FC", false),
-    EMERALD_MIST("Emerald Mist (Hijau)", "#800A261D", "#EB0E3327", "#5569F0AE", "#FF00E676", "#FFFFFFFF", "#B3B9F6CA", false)
+    ZEN_WHITE("Zenfone Default (Pill Putih)", "#EBFFFFFF", "#FF3C4043", "#F012151C", "#F5161A24", "#FF1A73E8"),
+    ZEN_GLASS_DARK("Zen Dark (Pill Gelap Kaca)", "#8C151922", "#E6FFFFFF", "#F20E1117", "#F5131720", "#FF4FC3F7"),
+    ROG_RED("ROG Cyber (Gelap Merah)", "#8C1C1014", "#FFFFFFFF", "#F2140B0E", "#F51A0E12", "#FFFF1744"),
+    ZEN_BLUE("Zen Blue (Biru Laut)", "#990D2847", "#FFFFFFFF", "#F20A1E36", "#F50D2542", "#FF00B0FF")
 }
 
 class MainActivity : Activity() {
@@ -84,14 +81,14 @@ class MainActivity : Activity() {
     private lateinit var rootLayout: FrameLayout
     private lateinit var homeStageContainer: FrameLayout
     private lateinit var homeMainColumn: LinearLayout
-    private lateinit var clockText: TextView
-    private lateinit var dateBatteryText: TextView
+    private lateinit var topSearchPill: LinearLayout
+    private lateinit var gLogoText: TextView
+    private lateinit var searchHintText: TextView
+    private lateinit var micBtn: TextView
+    private lateinit var sneakPeekBtn: TextView
     private lateinit var widgetContainer: FrameLayout
     private lateinit var pagerView: ZenPagerView
     private lateinit var pageIndicator: TextView
-    private lateinit var searchBar: LinearLayout
-    private lateinit var searchText: TextView
-    private lateinit var manageQuickBtn: TextView
     private lateinit var dockContainer: LinearLayout
 
     // Overlay Modern (Sneak Peek Panel, App Drawer Layar Penuh, Folder Kaca)
@@ -99,10 +96,11 @@ class MainActivity : Activity() {
     private lateinit var sneakPeekTitle: TextView
     private lateinit var appDrawerOverlay: LinearLayout
     private lateinit var drawerSearchInput: EditText
-    private lateinit var drawerGrid: GridView
     private lateinit var drawerTabAll: TextView
     private lateinit var drawerTabSmart: TextView
     private lateinit var drawerTabLocked: TextView
+    private lateinit var drawerRecommendTitle: TextView
+    private lateinit var drawerGrid: GridView
     private lateinit var folderOverlay: FrameLayout
     private lateinit var folderCard: LinearLayout
     private lateinit var folderTitleView: TextView
@@ -111,41 +109,45 @@ class MainActivity : Activity() {
     private lateinit var appWidgetManager: AppWidgetManager
     private lateinit var appWidgetHost: AppWidgetHost
     private lateinit var iconPackEngine: IconPackEngine
-    private lateinit var swipeDetector: GestureDetector
+    private lateinit var gestureDetector: GestureDetector
 
     private var allApps: List<AppEntry> = emptyList()
-    private var drawerMode = 0 // 0 = Semua, 1 = Sering Dipakai, 2 = Terkunci
+    private var drawerMode = 0 // 0 = Semua, 1 = Smart Group, 2 = Terkunci
     private var isSneakPeekOpen = false
     private var isDrawerOpen = false
     private var isFolderOpen = false
-    private var topSystemInset = 0
-    private var bottomSystemInset = 0
+    private var isIconLongHandled = false
 
     companion object {
         private const val REQ_PICK_WIDGET = 101
         private const val REQ_CONFIGURE_WIDGET = 102
         private const val REQ_PICK_WALLPAPER = 103
+        private const val REQ_VOICE_SEARCH = 104
     }
 
-    // Pengaturan tersimpan
+    // Pengaturan tersimpan (Default mirip foto Zenfone modern: 4 kolom x 2 baris di bawah + 4 dock bulat)
     private var isTwoLayerMode: Boolean
         get() = prefs.getBoolean("two_layer_mode", true)
         set(v) = prefs.edit().putBoolean("two_layer_mode", v).apply()
 
-    private var isSmartGroupEnabled: Boolean
-        get() = prefs.getBoolean("smart_group", true)
-        set(v) = prefs.edit().putBoolean("smart_group", v).apply()
+    private var isSmartGroupHome: Boolean
+        get() = prefs.getBoolean("smart_group_home", false)
+        set(v) = prefs.edit().putBoolean("smart_group_home", v).apply()
+
+    private var isRoundMaskEnabled: Boolean
+        get() = prefs.getBoolean("round_mask", true)
+        set(v) = prefs.edit().putBoolean("round_mask", v).apply()
 
     private var currentEffect: ScrollEffect
-        get() = ScrollEffect.values().getOrElse(prefs.getInt("scroll_effect", 1)) { ScrollEffect.TURNTABLE }
+        get() = ScrollEffect.values().getOrElse(prefs.getInt("scroll_effect", 0)) { ScrollEffect.CLASSIC }
         set(v) = prefs.edit().putInt("scroll_effect", v.ordinal).apply()
 
     private var currentTheme: LauncherTheme
-        get() = LauncherTheme.values().getOrElse(prefs.getInt("color_theme", 0)) { LauncherTheme.ZEN_GLASS }
+        get() = LauncherTheme.values().getOrElse(prefs.getInt("color_theme", 0)) { LauncherTheme.ZEN_WHITE }
         set(v) = prefs.edit().putInt("color_theme", v.ordinal).apply()
 
     private var currentFont: LauncherFont
-        get() = LauncherFont.values().getOrElse(prefs.getInt("font_style", 0)) { LauncherFont.MODERN_SANS }
+        get() = LauncherFont.values().getOrElse(prefs.getInt("font_style", 0)) { LauncherFont.ZEN_CLEAN }
         set(v) = prefs.edit().putInt("font_style", v.ordinal).apply()
 
     private var gridCols: Int
@@ -153,22 +155,16 @@ class MainActivity : Activity() {
         set(v) = prefs.edit().putInt("grid_cols", v).apply()
 
     private var gridRows: Int
-        get() = prefs.getInt("grid_rows", 4)
+        get() = prefs.getInt("grid_rows", 2)
         set(v) = prefs.edit().putInt("grid_rows", v).apply()
 
     private var selectedIconPack: String
         get() = prefs.getString("icon_pack_pkg", "") ?: ""
         set(v) = prefs.edit().putString("icon_pack_pkg", v).apply()
 
-    private val clockReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            updateClockAndBattery()
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableFullEdgeToEdge()
 
         appWidgetManager = AppWidgetManager.getInstance(this)
         appWidgetHost = AppWidgetHost(this, 2048)
@@ -176,13 +172,12 @@ class MainActivity : Activity() {
         iconPackEngine.loadIconPack(selectedIconPack)
 
         setupGestures()
-        buildModernUI()
+        buildZenModernUI()
         applyThemeStyles()
         refreshLauncherData()
-        updateClockAndBattery()
     }
 
-    private fun enableEdgeToEdge() {
+    private fun enableFullEdgeToEdge() {
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
@@ -197,29 +192,20 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         appWidgetHost.startListening()
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_TIME_TICK)
-            addAction(Intent.ACTION_TIME_CHANGED)
-            addAction(Intent.ACTION_BATTERY_CHANGED)
-        }
-        registerReceiver(clockReceiver, filter)
-        updateClockAndBattery()
     }
 
     override fun onStop() {
         super.onStop()
         appWidgetHost.stopListening()
-        try { unregisterReceiver(clockReceiver) } catch (_: Exception) {}
     }
 
     override fun onResume() {
         super.onResume()
         refreshLauncherData()
-        updateClockAndBattery()
     }
 
     private fun setupGestures() {
-        swipeDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+        gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
                 if (e1 == null || isDrawerOpen || isFolderOpen || isSneakPeekOpen) return false
                 val dy = e1.y - e2.y
@@ -232,7 +218,7 @@ class MainActivity : Activity() {
             }
 
             override fun onLongPress(e: MotionEvent) {
-                if (!isDrawerOpen && !isFolderOpen && !isSneakPeekOpen) {
+                if (!isIconLongHandled && !isDrawerOpen && !isFolderOpen && !isSneakPeekOpen) {
                     enterSneakPeekMode()
                 }
             }
@@ -240,120 +226,115 @@ class MainActivity : Activity() {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        swipeDetector.onTouchEvent(ev)
+        if (ev.action == MotionEvent.ACTION_DOWN) {
+            isIconLongHandled = false
+        }
+        gestureDetector.onTouchEvent(ev)
         return super.dispatchTouchEvent(ev)
     }
 
-    private fun buildModernUI() {
+    private fun buildZenModernUI() {
         rootLayout = FrameLayout(this)
 
-        // 1. PANGGUNG UTAMA BERANDA (Bisa mengecil untuk Live Sneak Peek)
+        // 1. PANGGUNG UTAMA BERANDA
         homeStageContainer = FrameLayout(this)
 
         homeMainColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(36), dp(16), dp(16))
+            setPadding(dp(18), dp(36), dp(18), dp(16))
         }
 
-        // A. Header Jam & Cuaca/Baterai ala ASUS ZenUI
-        val headerBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(10), dp(8), dp(12))
-        }
-
-        clockText = TextView(this).apply {
-            text = "07:00"
-            textSize = 48f
-            typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
-            setTextColor(Color.WHITE)
-            setShadowLayer(8f, 0f, 2f, Color.parseColor("#66000000"))
-            setOnClickListener {
-                try {
-                    startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS))
-                } catch (_: Exception) {}
-            }
-        }
-
-        dateBatteryText = TextView(this).apply {
-            text = "Selasa, 8 Des  •  🔋 100%"
-            textSize = 14f
-            setTextColor(Color.parseColor("#E6FFFFFF"))
-            setShadowLayer(6f, 0f, 1f, Color.parseColor("#80000000"))
-            setPadding(dp(2), dp(2), 0, 0)
-            setOnClickListener {
-                try {
-                    val uri = CalendarContract.CONTENT_URI.buildUpon().appendPath("time").build()
-                    startActivity(Intent(Intent.ACTION_VIEW, uri))
-                } catch (_: Exception) {}
-            }
-        }
-
-        headerBox.addView(clockText)
-        headerBox.addView(dateBatteryText)
-        homeMainColumn.addView(headerBox)
-
-        // B. Slot Widget Tambahan
-        widgetContainer = FrameLayout(this)
-        homeMainColumn.addView(widgetContainer, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-
-        // C. Area Grid Aplikasi & Folder (Ditaruh proporsional di tengah-bawah)
-        pagerView = ZenPagerView(this).apply {
-            effect = currentEffect
-            onPageChanged = { page, total ->
-                val dots = StringBuilder()
-                for (i in 0 until total) {
-                    dots.append(if (i == page) "━━  " else "•  ")
-                }
-                pageIndicator.text = dots.toString().trim()
-            }
-        }
-        homeMainColumn.addView(pagerView, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-        ))
-
-        // D. Indikator Halaman Modern
-        pageIndicator = TextView(this).apply {
-            gravity = Gravity.CENTER
-            textSize = 11f
-            setTextColor(Color.parseColor("#E6FFFFFF"))
-            setPadding(0, dp(4), 0, dp(8))
-        }
-        homeMainColumn.addView(pageIndicator)
-
-        // E. Bilah Pencarian Pill Modern (Tepat di atas Dock agar mudah dijangkau jempol)
-        searchBar = LinearLayout(this).apply {
+        // A. Bilah Pencarian Pill Khas Zenfone di Bagian Atas
+        topSearchPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(10), dp(12), dp(10))
+            setPadding(dp(16), dp(10), dp(14), dp(10))
+            elevation = dp(3).toFloat()
             setOnClickListener { openAppDrawer(focusSearch = true) }
         }
-        searchText = TextView(this).apply {
-            text = "🔍  Cari aplikasi..."
-            textSize = 13.5f
+
+        gLogoText = TextView(this).apply {
+            text = buildColoredGoogleG()
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 0, dp(12), 0)
+        }
+
+        searchHintText = TextView(this).apply {
+            text = ""
+            hint = "Cari aplikasi..."
+            textSize = 14f
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        manageQuickBtn = TextView(this).apply {
-            text = "✦ Kelola"
-            textSize = 12f
+
+        micBtn = TextView(this).apply {
+            text = "🎙"
+            textSize = 16f
+            setPadding(dp(8), dp(2), dp(10), dp(2))
+            setOnClickListener { startVoiceSearch() }
+        }
+
+        sneakPeekBtn = TextView(this).apply {
+            text = "⋮"
+            textSize = 19f
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(10), dp(4), dp(10), dp(4))
+            setPadding(dp(6), dp(2), dp(4), dp(2))
             setOnClickListener {
                 if (isSneakPeekOpen) exitSneakPeekMode() else enterSneakPeekMode()
             }
         }
-        searchBar.addView(searchText)
-        searchBar.addView(manageQuickBtn)
-        homeMainColumn.addView(searchBar, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(10) })
 
-        // F. Glass Dock Bawah
+        topSearchPill.addView(gLogoText)
+        topSearchPill.addView(searchHintText)
+        topSearchPill.addView(micBtn)
+        topSearchPill.addView(sneakPeekBtn)
+
+        homeMainColumn.addView(topSearchPill, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(46)
+        ).apply { topMargin = dp(6) })
+
+        // B. Ruang Tengah-Atas Terbuka untuk Wallpaper + Slot Widget Opsional
+        widgetContainer = FrameLayout(this).apply {
+            setPadding(0, dp(12), 0, 0)
+        }
+        homeMainColumn.addView(widgetContainer, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+
+        // C. Area Grid Aplikasi Bagian Bawah (Proporsional seperti Zenfone)
+        pagerView = ZenPagerView(this).apply {
+            effect = currentEffect
+            onPageChanged = { page, total ->
+                if (total <= 1) {
+                    pageIndicator.visibility = View.INVISIBLE
+                } else {
+                    pageIndicator.visibility = View.VISIBLE
+                    val dots = StringBuilder()
+                    for (i in 0 until total) {
+                        dots.append(if (i == page) "●  " else "◦  ")
+                    }
+                    pageIndicator.text = dots.toString().trim()
+                }
+            }
+        }
+        homeMainColumn.addView(pagerView, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+
+        // D. Indikator Titik Halaman Tipis
+        pageIndicator = TextView(this).apply {
+            gravity = Gravity.CENTER
+            textSize = 10f
+            setTextColor(Color.parseColor("#E6FFFFFF"))
+            setPadding(0, dp(4), 0, dp(6))
+        }
+        homeMainColumn.addView(pageIndicator)
+
+        // E. Dock Bawah Transparan Tanpa Kotak & Tanpa Label Teks (Persis Foto)
         dockContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(dp(8), dp(9), dp(8), dp(9))
+            setPadding(dp(4), dp(4), dp(4), dp(6))
         }
         homeMainColumn.addView(dockContainer, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -362,11 +343,11 @@ class MainActivity : Activity() {
         homeStageContainer.addView(homeMainColumn)
         rootLayout.addView(homeStageContainer)
 
-        // 2. PANEL PRATINJAU LANGSUNG (LIVE SNEAK PEEK) ALA ASUS ZENUI
+        // 2. PANEL PRATINJAU LANGSUNG (LIVE SNEAK PEEK)
         buildSneakPeekTray()
         rootLayout.addView(sneakPeekTray)
 
-        // 3. LACI APLIKASI LAYAR PENUH (FULL-SCREEN SLIDING APP DRAWER)
+        // 3. LACI APLIKASI LAYAR PENUH (SWIPE UP)
         buildFullScreenAppDrawer()
         rootLayout.addView(appDrawerOverlay)
 
@@ -374,35 +355,41 @@ class MainActivity : Activity() {
         buildGlassFolderOverlay()
         rootLayout.addView(folderOverlay)
 
-        // Terapkan padding otomatis agar tidak tertutup status bar / tombol navigasi Samsung
+        // Padding otomatis mengikuti tinggi status bar & gesture bar Samsung A20
         rootLayout.setOnApplyWindowInsetsListener { _, insets ->
             @Suppress("DEPRECATION")
-            topSystemInset = insets.systemWindowInsetTop
+            val topInset = insets.systemWindowInsetTop
             @Suppress("DEPRECATION")
-            bottomSystemInset = insets.systemWindowInsetBottom
+            val bottomInset = insets.systemWindowInsetBottom
 
             homeMainColumn.setPadding(
-                dp(16),
-                topSystemInset + dp(10),
-                dp(16),
-                bottomSystemInset + dp(12)
+                dp(18),
+                topInset + dp(8),
+                dp(18),
+                bottomInset + dp(10)
             )
             appDrawerOverlay.setPadding(
-                dp(14),
-                topSystemInset + dp(12),
-                dp(14),
-                bottomSystemInset + dp(10)
+                dp(16),
+                topInset + dp(10),
+                dp(16),
+                bottomInset + dp(10)
             )
             sneakPeekTray.setPadding(
                 dp(14),
                 dp(14),
                 dp(14),
-                bottomSystemInset + dp(14)
+                bottomInset + dp(14)
             )
             insets
         }
 
         setContentView(rootLayout)
+    }
+
+    private fun buildColoredGoogleG(): SpannableString {
+        val s = SpannableString("G")
+        s.setSpan(ForegroundColorSpan(Color.parseColor("#4285F4")), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return s
     }
 
     // --- PANEL SNEAK PEEK "KELOLA LAYAR BERANDA" ---
@@ -421,21 +408,22 @@ class MainActivity : Activity() {
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), 0, dp(4), dp(10))
+            setPadding(dp(6), 0, dp(6), dp(10))
         }
         sneakPeekTitle = TextView(this).apply {
-            text = "Kelola Layar Beranda (Pratinjau Langsung)"
+            text = "Sesuaikan Peluncur (Pratinjau Langsung)"
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val doneBtn = TextView(this).apply {
-            text = "Selesai ✓"
+            text = "Selesai"
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setPadding(dp(14), dp(6), dp(14), dp(6))
             setTextColor(Color.WHITE)
-            background = createRoundBg(Color.parseColor("#FF2196F3"), dp(16).toFloat(), Color.TRANSPARENT)
+            background = createRoundBg(Color.parseColor("#FF1A73E8"), dp(16).toFloat(), Color.TRANSPARENT)
             setOnClickListener { exitSneakPeekMode() }
         }
         topBar.addView(sneakPeekTitle)
@@ -451,20 +439,25 @@ class MainActivity : Activity() {
 
         val items = listOf(
             Triple("🖼", "Wallpaper") { pickWallpaperImage() },
-            Triple("🌈", "Tema") { showColorThemePicker() },
             Triple("🎨", "Icon Pack") { showIconPackPicker() },
+            Triple("⭕", "Bentuk Ikon") {
+                isRoundMaskEnabled = !isRoundMaskEnabled
+                refreshLauncherData()
+                Toast.makeText(this, if (isRoundMaskEnabled) "Ikon Bulat ZenUI" else "Ikon Asli", Toast.LENGTH_SHORT).show()
+            },
+            Triple("🌈", "Tema") { showColorThemePicker() },
             Triple("🔤", "Font") { showFontPicker() },
             Triple("🎞", "Efek Gulir") { showScrollEffectPicker() },
             Triple("📐", "Grid") { showGridSizePicker() },
-            Triple("📑", "Lapisan") {
+            Triple("📁", "Smart Group") {
+                isSmartGroupHome = !isSmartGroupHome
+                refreshLauncherData()
+                Toast.makeText(this, if (isSmartGroupHome) "Folder Smart Group di Beranda" else "Grid Bersih Zenfone", Toast.LENGTH_SHORT).show()
+            },
+            Triple("📑", "1/2 Lapisan") {
                 isTwoLayerMode = !isTwoLayerMode
                 refreshLauncherData()
-                Toast.makeText(this, if (isTwoLayerMode) "Mode 2 Lapisan" else "Mode 1 Lapisan", Toast.LENGTH_SHORT).show()
-            },
-            Triple("📁", "Smart Group") {
-                isSmartGroupEnabled = !isSmartGroupEnabled
-                refreshLauncherData()
-                Toast.makeText(this, if (isSmartGroupEnabled) "Smart Group Aktif" else "Smart Group Nonaktif", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, if (isTwoLayerMode) "Mode 2 Lapisan (Geser Atas)" else "Mode 1 Lapisan (Semua di Beranda)", Toast.LENGTH_SHORT).show()
             },
             Triple("🧩", "Widget") { pickAndroidWidget() },
             Triple("🔐", "AppLock/Hide") { showSecurityCenterDialog() }
@@ -474,8 +467,8 @@ class MainActivity : Activity() {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(dp(12), dp(12), dp(12), dp(12))
-                background = createRoundBg(Color.parseColor("#26FFFFFF"), dp(16).toFloat(), Color.parseColor("#33FFFFFF"))
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                background = createRoundBg(Color.parseColor("#24FFFFFF"), dp(16).toFloat(), Color.parseColor("#33FFFFFF"))
                 setOnClickListener {
                     attachBounceAnim(this)
                     action()
@@ -483,12 +476,12 @@ class MainActivity : Activity() {
             }
             val iconTv = TextView(this).apply {
                 text = emoji
-                textSize = 22f
+                textSize = 21f
                 gravity = Gravity.CENTER
             }
             val nameTv = TextView(this).apply {
                 text = title
-                textSize = 11.5f
+                textSize = 11f
                 maxLines = 1
                 gravity = Gravity.CENTER
                 setTextColor(Color.WHITE)
@@ -496,7 +489,7 @@ class MainActivity : Activity() {
             }
             card.addView(iconTv)
             card.addView(nameTv)
-            cardsRow.addView(card, LinearLayout.LayoutParams(dp(84), dp(76)).apply {
+            cardsRow.addView(card, LinearLayout.LayoutParams(dp(82), dp(74)).apply {
                 marginEnd = dp(8)
             })
         }
@@ -508,19 +501,19 @@ class MainActivity : Activity() {
     private fun enterSneakPeekMode() {
         isSneakPeekOpen = true
         homeStageContainer.pivotX = homeStageContainer.width * 0.5f
-        homeStageContainer.pivotY = dp(40).toFloat()
+        homeStageContainer.pivotY = dp(30).toFloat()
         homeStageContainer.animate()
-            .scaleX(0.76f)
-            .scaleY(0.76f)
-            .translationY(-dp(18).toFloat())
-            .setDuration(260)
+            .scaleX(0.78f)
+            .scaleY(0.78f)
+            .translationY(-dp(16).toFloat())
+            .setDuration(250)
             .setInterpolator(DecelerateInterpolator())
             .start()
 
         sneakPeekTray.visibility = View.VISIBLE
         sneakPeekTray.animate()
             .translationY(0f)
-            .setDuration(260)
+            .setDuration(250)
             .setInterpolator(DecelerateInterpolator())
             .start()
     }
@@ -531,13 +524,13 @@ class MainActivity : Activity() {
             .scaleX(1f)
             .scaleY(1f)
             .translationY(0f)
-            .setDuration(220)
+            .setDuration(210)
             .setInterpolator(DecelerateInterpolator())
             .start()
 
         sneakPeekTray.animate()
             .translationY(dp(320).toFloat())
-            .setDuration(220)
+            .setDuration(210)
             .withEndAction { sneakPeekTray.visibility = View.GONE }
             .start()
     }
@@ -555,19 +548,19 @@ class MainActivity : Activity() {
             )
         }
 
-        // Bilah atas laci aplikasi (Pencarian + Tombol Tutup)
+        // Bilah Pencarian Cerdas di Laci Aplikasi
         val topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(6), dp(8), dp(6))
-            background = createRoundBg(Color.parseColor("#22FFFFFF"), dp(22).toFloat(), Color.parseColor("#33FFFFFF"))
+            setPadding(dp(14), dp(6), dp(8), dp(6))
+            background = createRoundBg(Color.parseColor("#24FFFFFF"), dp(24).toFloat(), Color.parseColor("#33FFFFFF"))
         }
 
         drawerSearchInput = EditText(this).apply {
-            hint = "Cari aplikasi di perangkat..."
+            hint = "Cari aplikasi & penemuan kontekstual..."
             setHintTextColor(Color.parseColor("#99FFFFFF"))
             setTextColor(Color.WHITE)
-            textSize = 14.5f
+            textSize = 14f
             background = null
             setSingleLine(true)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -575,7 +568,7 @@ class MainActivity : Activity() {
 
         val closeDrawerBtn = TextView(this).apply {
             text = "✕"
-            textSize = 16f
+            textSize = 15f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             background = createRoundBg(Color.parseColor("#33FFFFFF"), dp(16).toFloat(), Color.TRANSPARENT)
@@ -588,14 +581,14 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(10) })
 
-        // Tab Kategori Laci Aplikasi
+        // Tab Kategori: Semua | Smart Group | Terkunci
         val tabRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(10))
+            setPadding(0, 0, 0, dp(8))
         }
-        drawerTabAll = createDrawerTab("Semua Aplikasi", 0)
-        drawerTabSmart = createDrawerTab("Sering Dipakai", 1)
+        drawerTabAll = createDrawerTab("Semua", 0)
+        drawerTabSmart = createDrawerTab("Smart Group", 1)
         drawerTabLocked = createDrawerTab("Terkunci 🔒", 2)
 
         tabRow.addView(drawerTabAll)
@@ -603,9 +596,17 @@ class MainActivity : Activity() {
         tabRow.addView(drawerTabLocked)
         appDrawerOverlay.addView(tabRow)
 
-        // Grid Aplikasi Layar Penuh
+        drawerRecommendTitle = TextView(this).apply {
+            text = "✨ Sering Digunakan"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#90CAF9"))
+            setPadding(dp(4), dp(2), 0, dp(8))
+        }
+        appDrawerOverlay.addView(drawerRecommendTitle)
+
         drawerGrid = GridView(this).apply {
-            numColumns = gridCols
+            numColumns = 4
             verticalSpacing = dp(14)
             horizontalSpacing = dp(4)
             isVerticalScrollBarEnabled = false
@@ -615,9 +616,7 @@ class MainActivity : Activity() {
         ))
 
         drawerSearchInput.addTextChangedListener(object : TextWatcher {
-            override fun afterTextChanged(s: Editable?) {
-                updateDrawerGrid()
-            }
+            override fun afterTextChanged(s: Editable?) { updateDrawerGrid() }
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
         })
@@ -659,16 +658,40 @@ class MainActivity : Activity() {
         val query = drawerSearchInput.text?.toString()?.trim() ?: ""
         val lockedSet = getLockedSet()
 
+        if (drawerMode == 1 && query.isEmpty()) {
+            // Tampilan Folder Smart Group Otomatis
+            drawerRecommendTitle.visibility = View.VISIBLE
+            drawerRecommendTitle.text = "📁 Pengelompokan Aplikasi Otomatis (Smart Group)"
+            val grouped = allApps.groupBy { it.category }
+            val order = listOf("Sosial & Chat", "Game", "Multimedia", "Internet & Alat", "Lainnya")
+            val folders = order.mapNotNull { cat -> grouped[cat]?.let { Pair(cat, it) } }
+
+            drawerGrid.adapter = object : BaseAdapter() {
+                override fun getCount() = folders.size
+                override fun getItem(p: Int) = folders[p]
+                override fun getItemId(p: Int) = p.toLong()
+                override fun getView(p: Int, cv: View?, parent: ViewGroup?): View {
+                    val (title, list) = folders[p]
+                    return createFolderIconView(title, list)
+                }
+            }
+            return
+        }
+
         val baseList = when (drawerMode) {
-            1 -> allApps.sortedByDescending { it.launchCount }
             2 -> allApps.filter { lockedSet.contains(it.packageName) }
             else -> allApps
         }
 
         val filtered = if (query.isEmpty()) {
+            drawerRecommendTitle.visibility = View.VISIBLE
+            drawerRecommendTitle.text = if (drawerMode == 2) "🔐 Aplikasi Terkunci" else "Semua Aplikasi (${baseList.size})"
             baseList
         } else {
+            drawerRecommendTitle.visibility = View.VISIBLE
+            drawerRecommendTitle.text = "Hasil Pencarian \"$query\""
             baseList.filter { it.label.contains(query, ignoreCase = true) }
+                .sortedByDescending { it.launchCount }
         }
 
         drawerGrid.adapter = object : BaseAdapter() {
@@ -677,12 +700,13 @@ class MainActivity : Activity() {
             override fun getItemId(p: Int) = p.toLong()
             override fun getView(p: Int, cv: View?, parent: ViewGroup?): View {
                 val app = filtered[p]
-                return createAppIconView(app, forceWhiteText = true).apply {
+                return createAppIconView(app).apply {
                     setOnClickListener {
                         closeAppDrawer()
                         launchAppWithLockCheck(app)
                     }
                     setOnLongClickListener {
+                        isIconLongHandled = true
                         showAppOptionsDialog(app)
                         true
                     }
@@ -702,7 +726,7 @@ class MainActivity : Activity() {
         appDrawerOverlay.animate()
             .alpha(1f)
             .translationY(0f)
-            .setDuration(240)
+            .setDuration(230)
             .setInterpolator(DecelerateInterpolator())
             .withEndAction {
                 if (focusSearch) drawerSearchInput.requestFocus()
@@ -716,7 +740,7 @@ class MainActivity : Activity() {
         appDrawerOverlay.animate()
             .alpha(0f)
             .translationY(dp(120).toFloat())
-            .setDuration(200)
+            .setDuration(190)
             .withEndAction { appDrawerOverlay.visibility = View.GONE }
             .start()
     }
@@ -725,7 +749,7 @@ class MainActivity : Activity() {
     private fun buildGlassFolderOverlay() {
         folderOverlay = FrameLayout(this).apply {
             visibility = View.GONE
-            setBackgroundColor(Color.parseColor("#80000000"))
+            setBackgroundColor(Color.parseColor("#88000000"))
             setOnClickListener { closeFolderOverlay() }
         }
 
@@ -765,9 +789,9 @@ class MainActivity : Activity() {
         isFolderOpen = true
         folderTitleView.text = title
         folderCard.background = createRoundBg(
-            Color.parseColor(currentTheme.cardBg),
+            Color.parseColor(currentTheme.sheetBg),
             dp(26).toFloat(),
-            Color.parseColor(currentTheme.borderColor)
+            Color.parseColor("#33FFFFFF")
         )
         folderGrid.adapter = object : BaseAdapter() {
             override fun getCount() = apps.size
@@ -775,12 +799,13 @@ class MainActivity : Activity() {
             override fun getItemId(p: Int) = p.toLong()
             override fun getView(p: Int, cv: View?, parent: ViewGroup?): View {
                 val app = apps[p]
-                return createAppIconView(app, forceWhiteText = true).apply {
+                return createAppIconView(app).apply {
                     setOnClickListener {
                         closeFolderOverlay()
                         launchAppWithLockCheck(app)
                     }
                     setOnLongClickListener {
+                        isIconLongHandled = true
                         closeFolderOverlay()
                         showAppOptionsDialog(app)
                         true
@@ -793,15 +818,15 @@ class MainActivity : Activity() {
         folderOverlay.alpha = 0f
         folderCard.scaleX = 0.85f
         folderCard.scaleY = 0.85f
-        folderOverlay.animate().alpha(1f).setDuration(180).start()
-        folderCard.animate().scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(OvershootInterpolator(1.1f)).start()
+        folderOverlay.animate().alpha(1f).setDuration(170).start()
+        folderCard.animate().scaleX(1f).scaleY(1f).setDuration(210).setInterpolator(OvershootInterpolator(1.1f)).start()
     }
 
     private fun closeFolderOverlay() {
         isFolderOpen = false
         folderOverlay.animate()
             .alpha(0f)
-            .setDuration(160)
+            .setDuration(150)
             .withEndAction { folderOverlay.visibility = View.GONE }
             .start()
     }
@@ -809,47 +834,22 @@ class MainActivity : Activity() {
     // --- TEMA & FONT ---
     private fun applyThemeStyles() {
         val t = currentTheme
-        val f = currentFont
-        val glassFill = Color.parseColor(t.glassBg)
-        val cardFill = Color.parseColor(t.cardBg)
-        val stroke = Color.parseColor(t.borderColor)
-        val txtColor = Color.parseColor(t.textColor)
-        val subColor = Color.parseColor(t.subTextColor)
-        val accent = Color.parseColor(t.accentColor)
+        val pillColor = Color.parseColor(t.searchPillBg)
+        val txtColor = Color.parseColor(t.searchTextColor)
 
-        val customTypeface = Typeface.create(f.family, f.style)
-        dateBatteryText.typeface = customTypeface
-        searchText.typeface = customTypeface
-
-        searchBar.background = createRoundBg(glassFill, dp(24).toFloat(), stroke)
-        searchText.setTextColor(subColor)
-
-        manageQuickBtn.setTextColor(Color.WHITE)
-        manageQuickBtn.background = createRoundBg(accent, dp(14).toFloat(), Color.TRANSPARENT)
-
-        dockContainer.background = createRoundBg(glassFill, dp(26).toFloat(), stroke)
+        topSearchPill.background = createRoundBg(pillColor, dp(24).toFloat(), Color.parseColor("#22000000"))
+        searchHintText.setHintTextColor(txtColor)
+        searchHintText.setTextColor(txtColor)
+        micBtn.setTextColor(txtColor)
+        sneakPeekBtn.setTextColor(txtColor)
 
         sneakPeekTray.background = GradientDrawable().apply {
-            setColor(Color.parseColor("#F0121620"))
+            setColor(Color.parseColor(t.sheetBg))
             cornerRadii = floatArrayOf(dp(26).toFloat(), dp(26).toFloat(), dp(26).toFloat(), dp(26).toFloat(), 0f, 0f, 0f, 0f)
             setStroke(dp(1), Color.parseColor("#33FFFFFF"))
         }
-        sneakPeekTitle.setTextColor(Color.WHITE)
 
-        appDrawerOverlay.setBackgroundColor(Color.parseColor("#EB0F131C"))
-    }
-
-    private fun updateClockAndBattery() {
-        val now = Date()
-        clockText.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(now)
-        val dateStr = SimpleDateFormat("EEEE, d MMM", Locale("id", "ID")).format(now)
-
-        val batIntent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val level = batIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-        val scale = batIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-        val pct = if (level >= 0 && scale > 0) (level * 100 / scale) else 100
-
-        dateBatteryText.text = "$dateStr   •   🔋 $pct%"
+        appDrawerOverlay.setBackgroundColor(Color.parseColor(t.drawerBg))
     }
 
     private fun refreshLauncherData() {
@@ -864,13 +864,14 @@ class MainActivity : Activity() {
             .map { info ->
                 val pkg = info.activityInfo.packageName
                 val comp = ComponentName(pkg, info.activityInfo.name)
-                val defaultIcon = info.loadIcon(pm)
-                val themedIcon = iconPackEngine.getThemedIcon(comp, defaultIcon)
+                val rawIcon = info.loadIcon(pm)
+                val packedIcon = iconPackEngine.getThemedIcon(comp, rawIcon)
+                val finalIcon = if (isRoundMaskEnabled) toZenCircularIcon(packedIcon) else packedIcon
                 AppEntry(
                     label = info.loadLabel(pm).toString(),
                     packageName = pkg,
                     componentName = comp,
-                    icon = themedIcon,
+                    icon = finalIcon,
                     category = detectSmartCategory(info.activityInfo.applicationInfo, pkg),
                     launchCount = prefs.getInt("count_$pkg", 0)
                 )
@@ -880,6 +881,41 @@ class MainActivity : Activity() {
         renderHomePages()
         renderDock()
         if (isDrawerOpen) updateDrawerGrid()
+    }
+
+    // Potong ikon menjadi bulat penuh khas ASUS ZenUI
+    private fun toZenCircularIcon(source: Drawable): Drawable {
+        return try {
+            val size = 144
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val path = Path().apply {
+                addCircle(size / 2f, size / 2f, size / 2f, Path.Direction.CW)
+            }
+            canvas.clipPath(path)
+
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+            canvas.drawCircle(size / 2f, size / 2f, size / 2f, bgPaint)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && source is AdaptiveIconDrawable) {
+                val pad = size / 6
+                source.background?.let { bg ->
+                    bg.setBounds(-pad, -pad, size + pad, size + pad)
+                    bg.draw(canvas)
+                }
+                source.foreground?.let { fg ->
+                    fg.setBounds(-pad, -pad, size + pad, size + pad)
+                    fg.draw(canvas)
+                }
+            } else {
+                val inset = (size * 0.10f).toInt()
+                source.setBounds(inset, inset, size - inset, size - inset)
+                source.draw(canvas)
+            }
+            BitmapDrawable(resources, bmp)
+        } catch (_: Exception) {
+            source
+        }
     }
 
     private fun detectSmartCategory(appInfo: ApplicationInfo, pkg: String): String {
@@ -894,11 +930,11 @@ class MainActivity : Activity() {
         val p = pkg.lowercase()
         return when {
             p.contains("whatsapp") || p.contains("telegram") || p.contains("instagram") ||
-            p.contains("facebook") || p.contains("tiktok") || p.contains("twitter") -> "Sosial & Chat"
+            p.contains("facebook") || p.contains("tiktok") || p.contains("discord") -> "Sosial & Chat"
             p.contains("freefire") || p.contains("game") || p.contains("pubg") ||
             p.contains("mobilelegends") || p.contains("roblox") -> "Game"
             p.contains("youtube") || p.contains("music") || p.contains("gallery") ||
-            p.contains("camera") || p.contains("video") -> "Multimedia"
+            p.contains("camera") || p.contains("video") || p.contains("poweramp") -> "Multimedia"
             p.contains("chrome") || p.contains("brave") || p.contains("browser") ||
             p.contains("calc") || p.contains("files") || p.contains("settings") -> "Internet & Alat"
             else -> "Lainnya"
@@ -909,27 +945,23 @@ class MainActivity : Activity() {
         val items = mutableListOf<Any>()
         val perPage = gridCols * gridRows
 
-        if (isSmartGroupEnabled) {
+        if (isSmartGroupHome) {
             val grouped = allApps.groupBy { it.category }
             val order = listOf("Sosial & Chat", "Game", "Multimedia", "Internet & Alat", "Lainnya")
             for (cat in order) {
                 val list = grouped[cat] ?: continue
-                if (list.size >= 2) {
-                    items.add(Pair(cat, list))
-                } else {
-                    items.addAll(list)
-                }
+                if (list.size >= 2) items.add(Pair(cat, list)) else items.addAll(list)
             }
         } else {
-            if (isTwoLayerMode) {
-                items.addAll(allApps.sortedByDescending { it.launchCount }.take(perPage))
-            } else {
-                items.addAll(allApps)
-            }
-        }
+            // Sisihkan 4 aplikasi untuk dock bawah agar tidak duplikat di layar utama
+            val dockPkgs = allApps.sortedByDescending { it.launchCount }.take(4).map { it.packageName }.toSet()
+            val homeCandidates = allApps.filter { !dockPkgs.contains(it.packageName) }
 
-        if (!isTwoLayerMode && isSmartGroupEnabled && items.isEmpty()) {
-            items.addAll(allApps)
+            if (isTwoLayerMode) {
+                items.addAll(homeCandidates)
+            } else {
+                items.addAll(homeCandidates)
+            }
         }
 
         val pageCount = maxOf(1, ceil(items.size / perPage.toDouble()).toInt())
@@ -947,8 +979,7 @@ class MainActivity : Activity() {
     private fun buildGridPage(slice: List<Any>): View {
         val pageGrid = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.BOTTOM // Susun dari bawah agar jari mudah menjangkau
-            setPadding(dp(2), dp(4), dp(2), dp(2))
+            gravity = Gravity.BOTTOM
         }
 
         for (row in 0 until gridRows) {
@@ -973,25 +1004,26 @@ class MainActivity : Activity() {
                 rowLayout.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             }
             pageGrid.addView(rowLayout, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-            ))
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) })
         }
         return pageGrid
     }
 
-    private fun createAppIconView(app: AppEntry, forceWhiteText: Boolean = false): View {
-        val isCompact = gridCols >= 5 || gridRows >= 5
-        val iconSize = if (isCompact) dp(44) else dp(52)
+    private fun createAppIconView(app: AppEntry): View {
+        val isCompact = gridCols >= 5
+        val iconSize = if (isCompact) dp(46) else dp(54)
         val fontSize = if (isCompact) 10.5f else 11.5f
         val tf = Typeface.create(currentFont.family, currentFont.style)
 
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(2), dp(4), dp(2), dp(4))
+            setPadding(dp(2), dp(2), dp(2), dp(2))
             attachTouchScaleFeedback(this)
             setOnClickListener { launchAppWithLockCheck(app) }
             setOnLongClickListener {
+                isIconLongHandled = true
                 showAppOptionsDialog(app)
                 true
             }
@@ -1010,8 +1042,8 @@ class MainActivity : Activity() {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.CENTER
-            setTextColor(if (forceWhiteText) Color.WHITE else Color.WHITE)
-            setShadowLayer(5f, 0f, 1.5f, Color.parseColor("#CC000000"))
+            setTextColor(Color.WHITE)
+            setShadowLayer(6f, 0f, 1.5f, Color.parseColor("#DD000000"))
             setPadding(0, dp(4), 0, 0)
         }
         box.addView(label)
@@ -1019,8 +1051,8 @@ class MainActivity : Activity() {
     }
 
     private fun createFolderIconView(title: String, apps: List<AppEntry>): View {
-        val isCompact = gridCols >= 5 || gridRows >= 5
-        val folderSize = if (isCompact) dp(44) else dp(52)
+        val isCompact = gridCols >= 5
+        val folderSize = if (isCompact) dp(46) else dp(54)
         val miniSize = if (isCompact) dp(15) else dp(18)
         val fontSize = if (isCompact) 10.5f else 11.5f
         val tf = Typeface.create(currentFont.family, currentFont.style)
@@ -1028,19 +1060,20 @@ class MainActivity : Activity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(2), dp(4), dp(2), dp(4))
+            setPadding(dp(2), dp(2), dp(2), dp(2))
             attachTouchScaleFeedback(this)
             setOnClickListener { openFolderOverlay(title, apps) }
         }
 
-        val folderSquare = LinearLayout(this).apply {
+        // Folder lingkaran kaca bundar selaras dengan ikon bulat ZenUI
+        val folderCircle = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(4), dp(4), dp(4), dp(4))
+            setPadding(dp(6), dp(6), dp(6), dp(6))
             background = createRoundBg(
-                Color.parseColor(currentTheme.glassBg),
-                dp(16).toFloat(),
-                Color.parseColor(currentTheme.borderColor)
+                Color.parseColor("#661E2430"),
+                (folderSize / 2f),
+                Color.parseColor("#88FFFFFF")
             )
         }
 
@@ -1058,9 +1091,9 @@ class MainActivity : Activity() {
                     setMargins(dp(1), dp(1), dp(1), dp(1))
                 })
             }
-            folderSquare.addView(miniRow)
+            folderCircle.addView(miniRow)
         }
-        box.addView(folderSquare, LinearLayout.LayoutParams(folderSize, folderSize))
+        box.addView(folderCircle, LinearLayout.LayoutParams(folderSize, folderSize))
 
         val label = TextView(this).apply {
             text = title
@@ -1070,63 +1103,49 @@ class MainActivity : Activity() {
             ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            setShadowLayer(5f, 0f, 1.5f, Color.parseColor("#CC000000"))
+            setShadowLayer(6f, 0f, 1.5f, Color.parseColor("#DD000000"))
             setPadding(0, dp(4), 0, 0)
         }
         box.addView(label)
         return box
     }
 
+    // Dock Bawah Transparan Tanpa Label Teks & Tanpa Kotak Pembungkus (Persis Zenfone)
     private fun renderDock() {
         dockContainer.removeAllViews()
-        val favorites = allApps.sortedByDescending { it.launchCount }.take(4)
-        val accent = Color.parseColor(currentTheme.accentColor)
-
-        if (isTwoLayerMode) {
-            favorites.take(2).forEach { app ->
-                dockContainer.addView(createDockItem(app), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            }
-            val drawerBtn = LinearLayout(this).apply {
+        val dockApps = allApps.sortedByDescending { it.launchCount }.take(4)
+        for (app in dockApps) {
+            val cell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 attachTouchScaleFeedback(this)
-                setOnClickListener { openAppDrawer() }
+                setOnClickListener { launchAppWithLockCheck(app) }
+                setOnLongClickListener {
+                    isIconLongHandled = true
+                    showAppOptionsDialog(app)
+                    true
+                }
             }
-            val circle = TextView(this).apply {
-                text = "⋮⋮⋮"
-                textSize = 20f
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                setTextColor(Color.WHITE)
-                background = createRoundBg(accent, dp(25).toFloat(), Color.parseColor("#88FFFFFF"))
-            }
-            drawerBtn.addView(circle, LinearLayout.LayoutParams(dp(48), dp(48)))
-            dockContainer.addView(drawerBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-
-            favorites.drop(2).take(2).forEach { app ->
-                dockContainer.addView(createDockItem(app), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            }
-        } else {
-            favorites.forEach { app ->
-                dockContainer.addView(createDockItem(app), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            }
+            val iv = ImageView(this).apply { setImageDrawable(app.icon) }
+            cell.addView(iv, LinearLayout.LayoutParams(dp(54), dp(54)))
+            dockContainer.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
     }
 
-    private fun createDockItem(app: AppEntry): View {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            attachTouchScaleFeedback(this)
-            setOnClickListener { launchAppWithLockCheck(app) }
-        }
-        val iv = ImageView(this).apply { setImageDrawable(app.icon) }
-        box.addView(iv, LinearLayout.LayoutParams(dp(48), dp(48)))
-        return box
-    }
-
-    // --- DIALOG PILIHAN KUSTOMISASI ---
+    // --- DIALOG PENGATURAN ---
     private fun dialogThemeRes(): Int = android.R.style.Theme_DeviceDefault_Dialog_Alert
+
+    private fun startVoiceSearch() {
+        try {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Sebutkan nama aplikasi...")
+            }
+            startActivityForResult(intent, REQ_VOICE_SEARCH)
+        } catch (_: Exception) {
+            openAppDrawer(focusSearch = true)
+        }
+    }
 
     private fun showIconPackPicker() {
         val packs = iconPackEngine.findInstalledIconPacks()
@@ -1153,7 +1172,7 @@ class MainActivity : Activity() {
         val themes = LauncherTheme.values()
         val names = themes.map { it.title }.toTypedArray()
         AlertDialog.Builder(this, dialogThemeRes())
-            .setTitle("Pilih Tema Warna")
+            .setTitle("Pilih Tema")
             .setSingleChoiceItems(names, currentTheme.ordinal) { dialog, idx ->
                 currentTheme = themes[idx]
                 applyThemeStyles()
@@ -1170,7 +1189,6 @@ class MainActivity : Activity() {
             .setTitle("Pilih Gaya Font")
             .setSingleChoiceItems(names, currentFont.ordinal) { dialog, idx ->
                 currentFont = fonts[idx]
-                applyThemeStyles()
                 refreshLauncherData()
                 dialog.dismiss()
             }
@@ -1178,19 +1196,26 @@ class MainActivity : Activity() {
     }
 
     private fun showGridSizePicker() {
-        val labels = arrayOf("4 × 4 (16 ikon)", "4 × 5 (20 ikon)", "5 × 5 (25 ikon)")
+        val labels = arrayOf(
+            "4 × 2 (Gaya Zenfone Minimalis)",
+            "4 × 3 (12 ikon per halaman)",
+            "4 × 4 (16 ikon per halaman)",
+            "5 × 4 (20 ikon per halaman)"
+        )
         val currentIdx = when {
-            gridCols == 4 && gridRows == 4 -> 0
-            gridCols == 4 && gridRows == 5 -> 1
-            else -> 2
+            gridCols == 4 && gridRows == 2 -> 0
+            gridCols == 4 && gridRows == 3 -> 1
+            gridCols == 4 && gridRows == 4 -> 2
+            else -> 3
         }
         AlertDialog.Builder(this, dialogThemeRes())
-            .setTitle("Pilih Ukuran Grid")
+            .setTitle("Pilih Ukuran Grid Beranda")
             .setSingleChoiceItems(labels, currentIdx) { dialog, idx ->
                 when (idx) {
-                    0 -> { gridCols = 4; gridRows = 4 }
-                    1 -> { gridCols = 4; gridRows = 5 }
-                    2 -> { gridCols = 5; gridRows = 5 }
+                    0 -> { gridCols = 4; gridRows = 2 }
+                    1 -> { gridCols = 4; gridRows = 3 }
+                    2 -> { gridCols = 4; gridRows = 4 }
+                    3 -> { gridCols = 5; gridRows = 4 }
                 }
                 refreshLauncherData()
                 pagerView.playPreviewBounce()
@@ -1399,6 +1424,12 @@ class MainActivity : Activity() {
                     }
                 }
                 .show()
+        } else if (requestCode == REQ_VOICE_SEARCH && resultCode == RESULT_OK && data != null) {
+            val spoken = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (!spoken.isNullOrEmpty()) {
+                openAppDrawer(focusSearch = false)
+                drawerSearchInput.setText(spoken)
+            }
         } else if (requestCode == REQ_PICK_WIDGET && data != null) {
             val widgetId = data.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
             if (resultCode == RESULT_OK && widgetId != -1) {
@@ -1427,8 +1458,8 @@ class MainActivity : Activity() {
         hostView.setAppWidget(widgetId, info)
         widgetContainer.removeAllViews()
         widgetContainer.addView(hostView, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(125)
-        ).apply { bottomMargin = dp(6) })
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(150), Gravity.TOP
+        ))
     }
 
     private fun attachTouchScaleFeedback(target: View) {
@@ -1639,14 +1670,14 @@ class MainActivity : Activity() {
         private var startOffset = 0f
         private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
-        var effect: ScrollEffect = ScrollEffect.TURNTABLE
+        var effect: ScrollEffect = ScrollEffect.CLASSIC
         var onPageChanged: ((Int, Int) -> Unit)? = null
 
         fun setPages(newPages: List<View>) {
             removeAllViews()
             pages.clear()
             pages.addAll(newPages)
-            pages.forEach { addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)) }
+            pages.forEach { addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)) }
             currentPage = currentPage.coerceIn(0, maxOf(0, pages.size - 1))
             scrollOffset = currentPage.toFloat()
             post {
